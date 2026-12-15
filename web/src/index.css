@@ -29,6 +29,7 @@ a { color: #2563eb; }
   width: 34px; height: 34px; border-radius: 6px;
 }
 .icon-btn:hover { background: rgba(255,255,255,0.12); }
+.panel-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 0; }
 
 .stage { position: relative; flex: 1; min-height: 0; }
 /* maplibre-gl.css forces .maplibregl-map{position:relative} (same specificity, loaded later),
@@ -72,8 +73,9 @@ a { color: #2563eb; }
 /* ---- Panels ---- */
 .panel { background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,0.18); }
 .panel.left {
-  position: absolute; top: 10px; left: 10px; bottom: 10px; width: var(--left-w);
-  border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; z-index: 20;
+  /* Flush to the left edge and the top bar: a full-height drawer, not a floating card. */
+  position: absolute; top: 0; left: 0; bottom: 0; width: var(--left-w);
+  border-radius: 0; box-shadow: 2px 0 12px rgba(0,0,0,0.18); display: flex; flex-direction: column; overflow: hidden; z-index: 20;
 }
 .panel.assessment {
   position: absolute; top: 10px; right: 10px; width: var(--right-w); max-height: calc(100% - 20px);
