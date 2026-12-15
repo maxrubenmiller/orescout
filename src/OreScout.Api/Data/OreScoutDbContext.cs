@@ -27,5 +27,11 @@ public class OreScoutDbContext(DbContextOptions<OreScoutDbContext> options) : Db
         // status CHECK — the generated `geom` column, GIST/GIN indexes, and the
         // updated_at trigger are added as raw SQL in the migration (see Migrations/).
         pin.ToTable(t => t.HasCheckConstraint("ck_pins_status", "status IN ('want_to_visit','visited')"));
+
+        // Coordinates must be finite and in range. The API already rejects NaN and
+        // ±Infinity; this keeps the invariant if a future write path forgets. In Postgres 'NaN' sorts
+        // above every number and ±Infinity are outside the bounds, so BETWEEN rejects all three.
+        pin.ToTable(t => t.HasCheckConstraint("ck_pins_coordinates",
+            "lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180"));
     }
 }

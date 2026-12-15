@@ -93,14 +93,16 @@ Prereqs: Docker, .NET 10 SDK. (`dotnet-ef` via `dotnet tool install --global dot
 Homebrew dotnet you may need `export DOTNET_ROOT="$(brew --prefix dotnet)/libexec"`.)
 
 ```bash
-# 1. Infrastructure (applies db/01_init.sql + db/02_classifier.sql on first boot)
+# 1. Infrastructure (applies db/01_init.sql, 02_classifier.sql, 03_tile_publication.sql on first boot)
 docker compose up -d postgres
 
 # 2. Prove the rules engine (no app/data needed)
 ./scripts/run-fixtures.sh            # -> "Tier-A classifier fixtures: 15 passed, 0 failed"
 
-# 3. Create the pins table
-cd src/OreScout.Api && dotnet ef database update && cd ../..
+# 3. Create the pins table. Migrations run as the OWNER (postgres); the API connects as the
+#    least-privilege orescout_app role (appsettings.json) and cannot run DDL, so --connection is required.
+cd src/OreScout.Api && dotnet ef database update --connection "Host=localhost;Port=5432;Database=miningapp;Username=postgres;Password=postgres" && cd ../..
+#    Existing DB from before the orescout_app role? Once: ./scripts/ops/apply_db_roles.sh
 
 # 4. Run the API  (http://localhost:5167 — NOT 5000; macOS AirPlay Receiver squats port 5000)
 dotnet run --project src/OreScout.Api
@@ -112,6 +114,25 @@ curl -H "X-Api-Key: dev-local-key-change-me" "localhost:5167/api/v1/assessment?l
 
 Tile server (optional until overlays exist): `docker compose up -d pg_tileserv`. Full bootstrap
 order and the production path are in the engineering plan (§6.8 / §6.11).
+
+**Security settings (pre-launch hardening).**
+- *Database roles.* `orescout_app` (the API): SELECT on `tiles.*`, `meta`, `supported_region`,
+  `data_sources`; SELECT/INSERT/UPDATE/DELETE on `pins`; EXECUTE on the `orescout_*` functions; owns
+  nothing. `tileserv_ro` (pg_tileserv): SELECT on the allow-listed layers only. PUBLIC has no access
+  to schema `public`. Set a real `orescout_app` password with
+  `ORESCOUT_APP_DB_PASSWORD=… ./scripts/ops/apply_db_roles.sh` and pass it via `ConnectionStrings__Postgres`.
+- *Tile publication is opt-in.* A `tiles` table is served only if it is listed in
+  `db/03_tile_publication.sql`. ETL jobs never grant `tileserv_ro` themselves: `atomic_swap` applies the
+  list inside the swap transaction, and in-place builds call `publish_tiles` (scripts/etl/refresh_lib.sh).
+  A leftover `*_new` from a failed build is therefore never published. New layer → add it to the list.
+  Check with `./scripts/test/tile_publication_check.sh`.
+- *Startup guards.* Outside `Development` the API will not start with the committed default API key,
+  a set-but-blank `ORESCOUT_API_KEY`, a missing/placeholder `ORESCOUT_GEOCODER_CONTACT` (the contact
+  Nominatim gets in the User-Agent), or `RateLimiting:Enabled=false`.
+- *Rate limits* (per client IP, per minute; `RateLimiting` in appsettings.json): assessment 60, pin
+  writes 20, geocode 30, everything else 120. Over the limit → 429 `rate_limited`. The `http` launch
+  profile raises them 10x for local scripts. Behind a reverse proxy, configure forwarded headers so the
+  limiter sees real client IPs.
 
 ---
 
@@ -215,7 +236,8 @@ this was the real work.) The bullets below are now implemented in `refresh_claim
   good data. Load into a *new* table, create its indexes + `GRANT`, sanity-check the row count,
   then swap in one transaction:
   ```sql
-  -- after loading tiles.claims_polygons_new (+ indexes + GRANT SELECT TO tileserv_ro):
+  -- after loading tiles.claims_polygons_new (+ indexes; tileserv_ro is granted by the
+  -- publication allow-list inside the swap, never on _new):
   BEGIN;
     ALTER TABLE IF EXISTS tiles.claims_polygons RENAME TO claims_polygons_old;
     ALTER TABLE tiles.claims_polygons_new          RENAME TO claims_polygons;

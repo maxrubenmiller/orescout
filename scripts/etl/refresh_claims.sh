@@ -107,11 +107,11 @@ for f in "${files[@]}"; do
   fi
 done
 
-# Indexes + grant on the staging table (atomic_swap strips the '_new' infix, so these
-# end up as <table>_geom_idx / <table>_disp_idx on the live table).
+# Indexes on the staging table (atomic_swap strips the '_new' infix, so these end up as
+# <table>_geom_idx / <table>_disp_idx on the live table). No tileserv_ro grant here: atomic_swap
+# applies the publication allow-list (db/03_tile_publication.sql) when the table goes live.
 _rx "CREATE INDEX ${TABLE}_new_geom_idx ON ${NEW} USING GIST (geom);
-     CREATE INDEX ${TABLE}_new_disp_idx ON ${NEW} (cse_disp);
-     GRANT SELECT ON ${NEW} TO tileserv_ro;" || die "index/grant on ${NEW} failed"
+     CREATE INDEX ${TABLE}_new_disp_idx ON ${NEW} (cse_disp);" || die "indexes on ${NEW} failed"
 
 # Gates + swap (refresh_lib.sh): refuse to swap if the new count is outside ±25% of the
 # live one (guards an upstream outage blanking the overlay; skipped when no live table),

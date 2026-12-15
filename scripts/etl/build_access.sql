@@ -271,8 +271,8 @@ CREATE INDEX access_geom_idx  ON tiles.access USING GIST (geom);
 CREATE INDEX access_mode_idx  ON tiles.access (travel_mode);
 CREATE INDEX access_road_idx  ON tiles.access (is_road);
 
--- pg_tileserv's low-priv role must be able to read it (§6.8).
-GRANT SELECT ON tiles.access TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql
+-- (run publish_tiles from scripts/etl/refresh_lib.sh, or psql -f that file, after this build).
 
 -- ---------------------------------------------------------------------------
 -- Transparency readouts (no silent caps — every filter's kept/dropped, §ETL transparency)

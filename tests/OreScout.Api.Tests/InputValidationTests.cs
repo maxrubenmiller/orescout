@@ -77,6 +77,68 @@ public class InputValidationTests(ApiFactory factory) : IClassFixture<ApiFactory
         await AssertBadRequest(res, "bad_request");
     }
 
+    [Theory]
+    [InlineData("Camp\u0000Site")]   // NUL used to reach Postgres and 500
+    [InlineData("Camp\nSite")]       // a title is a single line
+    [InlineData("Camp\u0085Site")]   // C1 control
+    public async Task Create_pin_rejects_control_characters_in_title(string title)
+    {
+        var res = await _client.PostAsJsonAsync("/api/v1/pins", new { lat = 39.5, lng = -117.0, title });
+
+        await AssertBadRequest(res, "bad_request");
+    }
+
+    [Theory]
+    [InlineData("bad\u0000note")]
+    [InlineData("bell\u0007")]
+    [InlineData("esc\u001b[31m")]
+    public async Task Create_pin_rejects_control_characters_in_notes(string notes)
+    {
+        var res = await _client.PostAsJsonAsync("/api/v1/pins",
+            new { lat = 39.5, lng = -117.0, title = "Camp", notes });
+
+        await AssertBadRequest(res, "bad_request");
+    }
+
+    [Fact]
+    public async Task Update_pin_rejects_control_characters()
+    {
+        var res = await _client.PutAsJsonAsync($"/api/v1/pins/{Guid.NewGuid()}",
+            new { title = "Camp\u0000", notes = (string?)null, status = "visited" });
+
+        // Validation runs before the pin lookup, so this is a 400 even with no database.
+        await AssertBadRequest(res, "bad_request");
+    }
+
+    [Fact]
+    public async Task Create_pin_allows_line_breaks_and_tabs_in_notes()
+    {
+        var res = await _client.PostAsJsonAsync("/api/v1/pins",
+            new { lat = 39.5, lng = -117.0, title = "Camp", notes = "line one\r\nline two\twith a tab" });
+
+        // Passes validation; the test host has no database, so the save itself then fails.
+        Assert.NotEqual(HttpStatusCode.BadRequest, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_pin_rejects_infinite_coordinates()
+    {
+        var json = """{ "lat": 39.5, "lng": "-Infinity", "title": "Edge" }""";
+
+        var res = await _client.PostAsync("/api/v1/pins",
+            new StringContent(json, Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Geocode_rejects_an_overlong_query()
+    {
+        var res = await _client.GetAsync($"/api/v1/geocode?q={new string('a', 201)}");
+
+        await AssertBadRequest(res, "bad_request");
+    }
+
     [Fact]
     public async Task Geocode_requires_a_query()
     {

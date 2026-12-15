@@ -56,4 +56,4 @@ docker compose exec -T postgres psql -U postgres -d miningapp -At <<'SQL'
 SELECT 'staging.wbd_huc12 (8-state): ' || count(*) FROM staging.wbd_huc12;
 SELECT 'staging.wbd_huc10 (8-state): ' || count(*) FROM staging.wbd_huc10;
 SQL
-echo "next: docker compose exec -T postgres psql -U postgres -d miningapp < scripts/etl/build_prospectivity.sql"
+echo "next: ./scripts/etl/build_prospectivity.sh"

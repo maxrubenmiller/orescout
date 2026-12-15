@@ -7,7 +7,11 @@
       "launchBrowser": false,
       "applicationUrl": "http://localhost:5167",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "RateLimiting__AssessmentPerMinute": "600",
+        "RateLimiting__PinWritesPerMinute": "200",
+        "RateLimiting__GeocodePerMinute": "300",
+        "RateLimiting__DefaultPerMinute": "1200"
       }
     }
   }

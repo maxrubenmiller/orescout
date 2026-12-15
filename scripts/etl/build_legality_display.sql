@@ -91,7 +91,8 @@ WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom) AND ST_Dimension(geom) = 2;
 
 CREATE INDEX ON :tgt USING gist (geom);
 CREATE INDEX ON :tgt (verdict);
-GRANT SELECT ON :tgt TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql, which
+-- atomic_swap applies when this table goes live, so a failed/leftover _new is never published.
 
 -- transparency readout
 SELECT verdict, count(*) AS pieces, round(avg(ST_NPoints(geom)))::int AS avg_pts,

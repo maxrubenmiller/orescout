@@ -84,8 +84,10 @@ flowchart LR
   counts against the live table, builds into a new table and swaps it in with one transaction. If
   any step fails, the live layer stays as it was. This replaced an earlier version that, during
   every rebuild, briefly showed about 15,000 km² of restricted land as open.
-- **Data isolation by database role.** The tile server connects as a read-only role that can only
-  see the `tiles` schema, so user pins can never be published as a public map tile.
+- **Data isolation by database role.** The tile server connects as a read-only role that can read
+  only the layers on an explicit allow-list ([db/03_tile_publication.sql](db/03_tile_publication.sql)),
+  so user pins, or a half-built layer from a failed rebuild, can never be published as a map tile.
+  The API connects as its own least-privilege role (`orescout_app`), not as the database owner.
 - **Fail-safe rendering.** If overlay tiles fail to load, the map shows an error banner instead of
   blank land, because an empty overlay looks like "open".
 - **Layered verification:** SQL classifier fixtures, golden-coordinate checks that compare the API
@@ -97,14 +99,16 @@ flowchart LR
 Prerequisites: Docker, .NET 10 SDK, Node 24+.
 
 ```bash
-# 1. Database + tile server (applies db/01_init.sql and db/02_classifier.sql on first boot)
+# 1. Database + tile server (applies db/01_init.sql, 02_classifier.sql, 03_tile_publication.sql on first boot)
 docker compose up -d
 
 # 2. Prove the rules engine. No downloaded data needed.
 ./scripts/run-fixtures.sh            # -> "Tier-A classifier fixtures: 36 passed, 0 failed"
 
 # 3. API on http://localhost:5167
-cd src/OreScout.Api && dotnet ef database update && cd ../..   # needs: dotnet tool install -g dotnet-ef
+#    Migrations run as the database OWNER; the API itself connects as orescout_app, which cannot
+#    change the schema. (needs: dotnet tool install -g dotnet-ef)
+cd src/OreScout.Api && dotnet ef database update --connection "Host=localhost;Port=5432;Database=miningapp;Username=postgres;Password=postgres" && cd ../..
 dotnet run --project src/OreScout.Api
 
 # 4. Web app on http://localhost:5173
@@ -116,7 +120,11 @@ still runs and reports the missing layers as data gaps rather than guessing. Loa
 the data is covered in [docs/DEVELOPER_NOTES.md](docs/DEVELOPER_NOTES.md).
 
 The credentials in `docker-compose.yml`, `appsettings.json` and `web/.env.example` are local-only
-defaults. See [.env.example](.env.example).
+defaults. See [.env.example](.env.example). Outside the `Development` environment the API refuses to
+start until `ORESCOUT_API_KEY` and `ORESCOUT_GEOCODER_CONTACT` are set to real values.
+
+A database created before the `orescout_app` role existed needs a one-time
+`./scripts/ops/apply_db_roles.sh` (idempotent; changes privileges only, no data).
 
 ## Tests
 
@@ -126,6 +134,7 @@ defaults. See [.env.example](.env.example).
 | Frontend lint + type-check + build | `cd web && npm run lint && npm run build` | ✅ |
 | Rules-engine fixtures (SQL) | `./scripts/run-fixtures.sh` | ✅ |
 | Golden-coordinate checks (needs loaded data + running API) | `./scripts/run-tier-b.sh` | — |
+| Tile publication gate (allow-list vs. live grants) | `./scripts/test/tile_publication_check.sh` | — |
 | Data validation gates | `scripts/validation/`, `scripts/test/` | — |
 
 ## Project status

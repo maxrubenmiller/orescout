@@ -24,11 +24,15 @@ services:
       retries: 10
 
   pg_tileserv:
-    image: pramsey/pg_tileserv:latest
+    # Pinned: tag + digest of the build verified with this stack. Dependabot
+    # (.github/dependabot.yml) proposes updates; never go back to :latest.
+    image: pramsey/pg_tileserv:20250131@sha256:e390325edd16061a4486142f08c18ee12fa22f9c5ab72928c9b36e6f79ed84be
     container_name: orescout-tileserv
     environment:
-      # Connect as the low-privilege role created in 01_init.sql — it can see ONLY the
-      # `tiles` schema, so public.pins (user data) can never be auto-published (§6.8 gap G).
+      # Connect as the low-privilege role created in 01_init.sql. It can read ONLY the tiles
+      # tables allow-listed in db/03_tile_publication.sql and holds no privilege on any table in
+      # `public`, so public.pins (user data) can never be auto-published (§6.8 gap G). It has
+      # USAGE on `public` only because PostGIS lives there.
       DATABASE_URL: postgresql://tileserv_ro:tileserv@postgres:5432/miningapp
       # Allow the browser (MapLibre) to fetch tiles cross-origin from the Vite dev server.
       TS_CORSORIGINS: "*"

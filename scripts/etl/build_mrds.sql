@@ -127,5 +127,5 @@ CREATE INDEX mrds_new_state_idx ON tiles.mrds_new (state_nm);
 -- it here so the atomic swap never leaves the prospectivity build without it.
 CREATE INDEX mrds_new_geog_idx  ON tiles.mrds_new USING GIST ((geom::geography));
 
--- pg_tileserv's low-priv role must be able to read it (§6.8). GRANT survives the rename.
-GRANT SELECT ON tiles.mrds_new TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql, which
+-- atomic_swap applies when this table goes live, so a failed/leftover _new is never published.

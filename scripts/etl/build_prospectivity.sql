@@ -251,7 +251,8 @@ GROUP BY t.commodity, g.vintage_note,
 
 CREATE INDEX prospectivity_geom_idx ON tiles.prospectivity USING GIST (geom);
 CREATE INDEX prospectivity_tier_idx ON tiles.prospectivity (tier);
-GRANT SELECT ON tiles.prospectivity TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql
+-- (run publish_tiles from scripts/etl/refresh_lib.sh, or psql -f that file, after this build).
 
 -- ---- 7. transparency + reality check (brief acceptance) ------------------------
 \echo '=== samples/pools transparency ==='

@@ -22,6 +22,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("ApiKey", ApiKey);
+        builder.UseSetting("Nominatim:ContactEmail", "tests@example.org");
+        // Generous limits so a test class sharing this host never trips the limiter by accident;
+        // RateLimitingTests exercises the limits with its own low settings.
+        builder.UseSetting("RateLimiting:AssessmentPerMinute", "10000");
+        builder.UseSetting("RateLimiting:PinWritesPerMinute", "10000");
+        builder.UseSetting("RateLimiting:GeocodePerMinute", "10000");
+        builder.UseSetting("RateLimiting:DefaultPerMinute", "10000");
         // Point at a port nothing listens on, so a test can never write to a developer's real
         // database — anything that slips past validation fails instead of persisting.
         builder.UseSetting("ConnectionStrings:Postgres",

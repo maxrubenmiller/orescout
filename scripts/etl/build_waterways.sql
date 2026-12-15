@@ -64,8 +64,8 @@ CREATE INDEX waterways_geom_idx  ON tiles.waterways USING GIST (geom);
 CREATE INDEX waterways_state_idx ON tiles.waterways (state_nm);
 CREATE INDEX waterways_class_idx ON tiles.waterways (flow_class);
 
--- pg_tileserv's low-priv role must be able to read it (§6.8).
-GRANT SELECT ON tiles.waterways TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql
+-- (run publish_tiles from scripts/etl/refresh_lib.sh, or psql -f that file, after this build).
 
 -- Validation readout.
 SELECT flow_class, count(*) AS lines, count(name) AS named FROM tiles.waterways GROUP BY flow_class ORDER BY flow_class;

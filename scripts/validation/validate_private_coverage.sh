@@ -12,7 +12,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 OUT="db/fixtures/private-points.json"
 NOM="https://nominatim.openstreetmap.org/search"
-UA="OreScout-Validation/0.1 (maxrubenmiller@gmail.com)"
+# Nominatim's usage policy asks for a contact in the User-Agent. It comes from the same variable the
+# API reads (ORESCOUT_GEOCODER_CONTACT); never commit an address here.
+UA="OreScout-Validation/0.1${ORESCOUT_GEOCODER_CONTACT:+ (${ORESCOUT_GEOCODER_CONTACT})}"
 
 # id|geocode-query|state|note   (#15 uses the provided coordinate, appended after the loop)
 PLACES=(
@@ -49,7 +51,7 @@ for row in "${PLACES[@]}"; do
   sleep 1
 done
 echo "," >> "$tmp"
-printf '  {"id":15,"place":"Cartwright Ranch (52610 7 Springs Rd)","state":"AZ","note":"Tonto NF undeveloped ranch inholding","lat":33.961887,"lng":-111.865120,"source":"provided"}' >> "$tmp"
+printf '  {"id":15,"place":"Cartwright Ranch (AZ test point)","state":"AZ","note":"Tonto NF undeveloped ranch inholding","lat":33.961887,"lng":-111.865120,"source":"provided"}' >> "$tmp"
 echo "," >> "$tmp"
 printf '  {"id":6,"place":"Alta townsite (SGID private parcel)","state":"UT","note":"Wasatch NF private townsite; SGID/SITLA owner=Private, parcel interior","lat":40.588993,"lng":-111.643138,"source":"ugrc-sgid"}' >> "$tmp"
 echo "," >> "$tmp"

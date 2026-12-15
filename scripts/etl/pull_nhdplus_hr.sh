@@ -64,4 +64,4 @@ for hu4 in "$@"; do
   echo "  [$hu4] $(basename "$key") -> staging total: $(psqlc "SELECT count(*) FROM $STAGING")"
 done
 
-echo "done: $i HU4(s) loaded into $STAGING. Next: psql -f scripts/etl/build_waterways.sql"
+echo "done: $i HU4(s) loaded into $STAGING. Next: psql -f scripts/etl/build_waterways.sql, then psql -f db/03_tile_publication.sql to publish it"

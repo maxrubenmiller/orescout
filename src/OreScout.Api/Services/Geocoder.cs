@@ -20,7 +20,7 @@ public interface IGeocoder
 /// Nominatim. Upstream failures propagate as HttpRequestException / timeout; the /geocode
 /// endpoint maps them to 503 geocode_unavailable.
 /// </summary>
-public class NominatimGeocoder(HttpClient http, IMemoryCache cache, IConfiguration cfg, ILogger<NominatimGeocoder> log) : IGeocoder
+public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg, ILogger<NominatimGeocoder> log) : IGeocoder
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan MinUpstreamInterval = TimeSpan.FromSeconds(1);
@@ -55,12 +55,16 @@ public class NominatimGeocoder(HttpClient http, IMemoryCache cache, IConfigurati
         var key = $"geocode:{Normalize(query)}";
         if (cache.TryGetValue(key, out GeocodeResponse? cached) && cached is not null)
         {
-            log.LogDebug("Geocode cache hit for '{Query}'", query);
+            log.LogDebug("Geocode cache hit");
             return cached;
         }
 
         var response = await SearchUpstreamAsync(query, ct);
-        cache.Set(key, response, CacheTtl); // successes only — failures threw above
+        cache.Set(key, response, new MemoryCacheEntryOptions
+        {
+            AbsoluteExpirationRelativeToNow = CacheTtl,
+            Size = 1,
+        }); // successes only — failures threw above
         return response;
     }
 
@@ -73,8 +77,9 @@ public class NominatimGeocoder(HttpClient http, IMemoryCache cache, IConfigurati
             if (wait > TimeSpan.Zero)
                 await Task.Delay(wait, ct);
 
-            log.LogDebug("Nominatim upstream call at {At:HH:mm:ss.fff} for '{Query}'",
-                DateTimeOffset.UtcNow, query);
+            // Never log the free-text query itself: it is often a home address.
+            log.LogDebug("Nominatim upstream call at {At:HH:mm:ss.fff} (query length {Length})",
+                DateTimeOffset.UtcNow, query.Length);
 
             // Bias the search to the western region (bounded viewbox) so the candidate pool is
             // western, ask for 15 US results WITH address details, then keep only the supported
@@ -99,7 +104,7 @@ public class NominatimGeocoder(HttpClient http, IMemoryCache cache, IConfigurati
                 results.Add(new GeocodeResult(label, lat, lng, type));
             }
 
-            log.LogDebug("Geocode '{Query}' -> {Count} results", query, results.Count);
+            log.LogDebug("Geocode -> {Count} results", results.Count);
             return new GeocodeResponse(results);
         }
         finally
