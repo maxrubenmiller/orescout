@@ -17,15 +17,20 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-PSQL="docker compose exec -T postgres psql -U postgres -d miningapp"
+# ON_ERROR_STOP + an exit-status check on every query (review SR-038): a failed or empty query is a
+# BROKEN gate, never a pass. Before this, a missing table or an unreachable DB read as "clean".
+PSQL="docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp"
 N="${1:-2000}"
+broken() { echo "✗ display sync BROKEN: $*" >&2; exit 2; }
 pass=0; fail=0
 chk() { if [ "$2" -eq 0 ]; then pass=$((pass+1)); echo "  ✓ $1"; else fail=$((fail+1)); echo "  ✗ $1"; fi; }
 
 echo "== A. generation stamps agree (PP-6) =="
 STAMPS=$($PSQL -tAq -F'|' -c "
   SELECT COALESCE((SELECT value FROM public.meta WHERE key='legality_generation'), '(unset)'),
-         COALESCE((SELECT value FROM public.meta WHERE key='legality_display_generation'), '(unset)');")
+         COALESCE((SELECT value FROM public.meta WHERE key='legality_display_generation'), '(unset)');") \
+  || broken "generation-stamp query failed (is the stack up?)"
+case "$STAMPS" in *"|"*) ;; *) broken "generation-stamp query returned no row: [$STAMPS]" ;; esac
 SRC="${STAMPS%%|*}"; DSP="${STAMPS##*|}"
 echo "     source=$SRC  derived=$DSP"
 if [ "$SRC" = "(unset)" ] && [ "$DSP" = "(unset)" ]; then
@@ -72,12 +77,18 @@ WITH s AS (
 SELECT (SELECT count(*) FROM s),
        (SELECT count(*) FROM scored WHERE v IN ('RED','YELLOW')),
        COALESCE((SELECT round(max(m2)) FROM overlap), 0),
-       COALESCE((SELECT count(*) FROM overlap WHERE m2 > 400), 0);")
+       COALESCE((SELECT count(*) FROM overlap WHERE m2 > 400), 0);") \
+  || broken "low-zoom sample query failed (missing table or unreachable DB?)"
 tot=$(echo "$OUT" | cut -d'|' -f1); dis=$(echo "$OUT" | cut -d'|' -f2)
 maxm2=$(echo "$OUT" | cut -d'|' -f3); real=$(echo "$OUT" | cut -d'|' -f4)
+for v in "$tot" "$dis" "$maxm2" "$real"; do
+  case "$v" in ''|*[!0-9]*) broken "low-zoom sample returned malformed output: [$OUT]" ;; esac
+done
+# Rows are expected: a served map with no low-zoom GREEN at all is a broken build, not a pass.
+[ "$tot" -gt 0 ] || broken "sampled 0 low-zoom GREEN points — tiles.legality_display_lowzoom empty?"
 echo "     sampled $tot low-zoom GREEN points; $dis disagree with the engine"
 echo "     worst actual shared area: ${maxm2} m²; pieces over the 400 m² floor: ${real}"
-[ "${real:-0}" -eq 0 ]
+[ "$real" -eq 0 ]
 chk "no low-zoom GREEN piece shares >400 m² with engine RED/YELLOW" $?
 
 echo
