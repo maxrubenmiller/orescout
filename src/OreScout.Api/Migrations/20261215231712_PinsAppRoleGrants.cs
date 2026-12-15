@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace OreScout.Api.Migrations
 {
     /// <summary>
-    /// The API connects as the least-privilege orescout_app role (db/01_init.sql, review SR-005),
+    /// The API connects as the least-privilege orescout_app role (db/01_init.sql),
     /// while migrations run as the owner. Give the app role exactly what the pin endpoints need.
     /// Conditional so a database without the role (one predating 01_init.sql's role block) still
     /// migrates; scripts/ops/apply_db_roles.sh adds the role and re-applies this grant.

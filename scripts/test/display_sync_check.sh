@@ -17,7 +17,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-# ON_ERROR_STOP + an exit-status check on every query (review SR-038): a failed or empty query is a
+# ON_ERROR_STOP + an exit-status check on every query: a failed or empty query is a
 # BROKEN gate, never a pass. Before this, a missing table or an unreachable DB read as "clean".
 PSQL="docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp"
 N="${1:-2000}"

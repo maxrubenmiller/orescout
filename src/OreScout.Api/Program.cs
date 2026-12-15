@@ -11,18 +11,18 @@ var builder = WebApplication.CreateBuilder(args);
 var connString = builder.Configuration.GetConnectionString("Postgres")
     ?? throw new InvalidOperationException("ConnectionStrings:Postgres is not configured.");
 
-// Fail-loud guards (review SR-001/SR-010): outside Development the API refuses to start with the
+// Fail-loud guards: outside Development the API refuses to start with the
 // committed default key, a set-but-blank ORESCOUT_API_KEY, or the placeholder geocoder contact.
 var apiKey = StartupSettings.ResolveApiKey(builder.Configuration, builder.Environment);
 var geocoderContact = StartupSettings.ResolveGeocoderContact(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(new ApiKeySetting(apiKey));
 
-// Request body cap (review SR-002/SR-012): the largest legitimate body is a pin (200-char title +
+// Request body cap: the largest legitimate body is a pin (200-char title +
 // 4000-char notes), so the 30 MB Kestrel default only helps an attacker.
 builder.WebHost.ConfigureKestrel(k =>
     k.Limits.MaxRequestBodySize = builder.Configuration.GetValue<long?>("Limits:MaxRequestBodyBytes") ?? 64 * 1024);
 
-// Per-client-IP rate limits (review SR-003); see Middleware/RateLimiting.cs.
+// Per-client-IP rate limits; see Middleware/RateLimiting.cs.
 var rateLimited = builder.AddOreScoutRateLimiting();
 
 // ---- Services --------------------------------------------------------------
@@ -42,7 +42,7 @@ builder.Services.AddSingleton<OreScout.Api.Entitlements.IEntitlementService,
     OreScout.Api.Entitlements.GrantAllEntitlementService>();
 
 // In-memory caches shielding the external upstreams (§6.10): geocode 24h, MLRS claims 1h. Each is
-// size-bounded and separate (review SR-011) — see Services/BoundedCaches.cs.
+// size-bounded and separate — see Services/BoundedCaches.cs.
 builder.Services.AddSingleton(new GeocodeCache(
     builder.Configuration.GetValue<long?>("Caching:GeocodeMaxEntries") ?? 10_000));
 builder.Services.AddSingleton(new ClaimsCache(

@@ -29,7 +29,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'tileserv_ro') THEN
     CREATE ROLE tileserv_ro LOGIN PASSWORD 'tileserv';
   END IF;
-  -- The API connects as this role (review SR-005): it reads reference data and owns no
+  -- The API connects as this role: it reads reference data and owns no
   -- objects, so it cannot run DDL. EF migrations run separately as the owner (see README).
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orescout_app') THEN
     CREATE ROLE orescout_app LOGIN PASSWORD 'orescout_app'
@@ -39,7 +39,7 @@ END
 $$;
 
 -- ---- Schema access -----------------------------------------------------------
--- PUBLIC (every role, present and future) gets nothing on `public` by default (review SR-040);
+-- PUBLIC (every role, present and future) gets nothing on `public` by default;
 -- the two login roles are granted USAGE explicitly. tileserv_ro needs it only because PostGIS
 -- (geometry type, ST_* functions) lives in `public`. USAGE does not grant access to any table:
 -- tileserv_ro holds no table privilege in `public`, so public.pins can never become a tile.
@@ -47,7 +47,7 @@ REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO tileserv_ro, orescout_app;
 GRANT USAGE ON SCHEMA tiles  TO tileserv_ro, orescout_app;
 
--- ---- Tile publication is opt-in (review SR-037/SR-014) -------------------------
+-- ---- Tile publication is opt-in -------------------------
 -- tileserv_ro may read ONLY the layers listed in db/03_tile_publication.sql, which the ETL
 -- re-applies after every build/swap. There is deliberately no default grant: a new table, or a
 -- leftover tiles.*_new from a failed build, is not published until someone adds it to the list.

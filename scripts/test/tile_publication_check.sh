@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tile publication gate (review SR-037 / SR-014 / SR-040). Read-only.
+# Tile publication gate. Read-only.
 #
 # pg_tileserv publishes every table tileserv_ro can SELECT, so the set of readable tables IS the
 # public map surface. This asserts it equals the allow-list in db/03_tile_publication.sql — no more

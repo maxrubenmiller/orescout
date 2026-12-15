@@ -104,7 +104,7 @@ public class MlrsClaimsService(
     }
 
     /// <summary>
-    /// Logs never carry a user's precise position (review SR-024): 2 decimals is ~1 km, enough to
+    /// Logs never carry a user's precise position: 2 decimals is ~1 km, enough to
     /// tell which region an upstream failure affects without recording where someone stood.
     /// </summary>
     private static string CoarseArea(double lat, double lng) =>

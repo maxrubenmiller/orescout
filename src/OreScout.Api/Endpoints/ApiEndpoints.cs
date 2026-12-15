@@ -287,7 +287,7 @@ public static class ApiEndpoints
             return Err(400, "bad_request", "title must be 200 characters or fewer.");
         if (notes is { Length: > 4000 })
             return Err(400, "bad_request", "notes must be 4000 characters or fewer.");
-        // Control characters (review SR-012): a NUL used to reach Postgres and come back as a 500.
+        // Control characters: a NUL used to reach Postgres and come back as a 500.
         // A title is one line, so it allows none at all; notes are multi-line text, so tab, line
         // feed and carriage return are allowed and every other C0/DEL/C1 control is refused.
         if (title.Any(char.IsControl))

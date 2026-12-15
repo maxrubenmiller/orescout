@@ -24,7 +24,7 @@ services:
       retries: 10
 
   pg_tileserv:
-    # Pinned (review SR-016): tag + digest of the build verified with this stack. Dependabot
+    # Pinned: tag + digest of the build verified with this stack. Dependabot
     # (.github/dependabot.yml) proposes updates; never go back to :latest.
     image: pramsey/pg_tileserv:20250131@sha256:e390325edd16061a4486142f08c18ee12fa22f9c5ab72928c9b36e6f79ed84be
     container_name: orescout-tileserv

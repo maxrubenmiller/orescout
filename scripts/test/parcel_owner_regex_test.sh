@@ -21,8 +21,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-# ON_ERROR_STOP: the SQL arrives on stdin, where psql otherwise reports an error and still exits 0
-# (review SR-038). The row-count check below catches the other silent pass: empty output.
+# ON_ERROR_STOP: the SQL arrives on stdin, where psql otherwise reports an error and still exits 0.
+# The row-count check below catches the other silent pass: empty output.
 PSQL="docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp"
 
 # Extract the live regexes from the loader so the test can never drift from what ships.

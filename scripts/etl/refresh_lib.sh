@@ -27,7 +27,7 @@ _rq()   { eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -tAq -c \"\$1\""; }   # query, 
 _rx()   { eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -q  -c \"\$1\""; }    # execute, quiet
 rfail() { echo "✗ refresh: $*" >&2; exit 1; }
 
-# The tile publication allow-list (review SR-037/SR-014). Resolved from this file's location so
+# The tile publication allow-list. Resolved from this file's location so
 # jobs that cd elsewhere still find it.
 _RL_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TILE_PUBLICATION_SQL="${_RL_REPO}/db/03_tile_publication.sql"

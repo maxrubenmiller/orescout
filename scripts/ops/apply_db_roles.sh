@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bring an EXISTING database up to the current role/grant model (review SR-005/SR-037/SR-040).
+# Bring an EXISTING database up to the current role/grant model.
 # A fresh database gets all of this from db/*.sql on first boot plus the EF migrations; this is the
 # one-time (and safe-to-repeat) path for a database created before those files changed.
 #

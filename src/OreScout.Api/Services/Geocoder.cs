@@ -77,7 +77,7 @@ public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfigurati
             if (wait > TimeSpan.Zero)
                 await Task.Delay(wait, ct);
 
-            // Never log the free-text query itself (review SR-024): it is often a home address.
+            // Never log the free-text query itself: it is often a home address.
             log.LogDebug("Nominatim upstream call at {At:HH:mm:ss.fff} (query length {Length})",
                 DateTimeOffset.UtcNow, query.Length);
 

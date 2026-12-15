@@ -1,5 +1,5 @@
 -- ============================================================================
--- OreScout — tile publication allow-list (review SR-037 / SR-014 / SR-040)
+-- OreScout — tile publication allow-list
 --
 -- pg_tileserv publishes every table its role (tileserv_ro) can SELECT. This file is the ONE
 -- place that decides which tables that is. It grants SELECT on each listed table that exists and

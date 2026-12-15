@@ -5,7 +5,7 @@ using OreScout.Api.Tests.Infrastructure;
 
 namespace OreScout.Api.Tests;
 
-/// <summary>Per-client limits (SR-003): over the configured limit → 429 in the standard error shape.</summary>
+/// <summary>Per-client limits: over the configured limit → 429 in the standard error shape.</summary>
 public class RateLimitingTests
 {
     [Fact]

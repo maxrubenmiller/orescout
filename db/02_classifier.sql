@@ -161,7 +161,7 @@ CREATE OR REPLACE FUNCTION orescout_in_region(lat double precision, lng double p
     END;
 $$;
 
--- ---- Privileges (review SR-040) ----------------------------------------------------
+-- ---- Privileges ----------------------------------------------------
 -- New functions are EXECUTE-able by PUBLIC by default. Only the API's role needs these
 -- (Stage-0 gate + verdict ranking); the ETL and fixtures run as the owner.
 REVOKE EXECUTE ON FUNCTION

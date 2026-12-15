@@ -6,7 +6,7 @@ namespace OreScout.Api.Tests;
 
 /// <summary>
 /// Outside Development the API must refuse to start with the committed default key, a set-but-blank
-/// ORESCOUT_API_KEY, the placeholder geocoder contact, or rate limiting switched off (SR-001/SR-010).
+/// ORESCOUT_API_KEY, the placeholder geocoder contact, or rate limiting switched off.
 /// Development keeps working with the committed defaults.
 /// </summary>
 public class StartupGuardTests

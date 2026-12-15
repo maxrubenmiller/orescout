@@ -1,4 +1,4 @@
-# Dependency update and security-advisory PRs (review SR-016/SR-043).
+# Dependency update and security-advisory PRs.
 version: 2
 updates:
   - package-ecosystem: nuget
