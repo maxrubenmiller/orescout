@@ -23,7 +23,7 @@ public interface IClaimsService
 /// so recovery is immediate.
 /// </summary>
 public class MlrsClaimsService(
-    HttpClient http, IMemoryCache cache, IConfiguration cfg, ILogger<MlrsClaimsService> log) : IClaimsService
+    HttpClient http, ClaimsCache cache, IConfiguration cfg, ILogger<MlrsClaimsService> log) : IClaimsService
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
 
@@ -36,7 +36,7 @@ public class MlrsClaimsService(
         var cacheKey = string.Create(inv, $"claims:{Math.Round(lat, 3)}:{Math.Round(lng, 3)}");
         if (cache.TryGetValue(cacheKey, out ClaimsResult? cached) && cached is not null)
         {
-            log.LogDebug("MLRS cache hit for {Lat},{Lng}", lat, lng);
+            log.LogDebug("MLRS cache hit");
             return cached;
         }
 
@@ -62,7 +62,7 @@ public class MlrsClaimsService(
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
 
-            log.LogDebug("MLRS upstream query for {Lat},{Lng}", lat, lng);
+            log.LogDebug("MLRS upstream query");
             using var resp = await http.GetAsync(url, cts.Token);
             resp.EnsureSuccessStatusCode();
             await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
@@ -71,7 +71,7 @@ public class MlrsClaimsService(
             // ArcGIS can return {"error":{...}} with HTTP 200.
             if (doc.RootElement.TryGetProperty("error", out _))
             {
-                log.LogWarning("MLRS returned an error payload for {Lat},{Lng}", lat, lng);
+                log.LogWarning("MLRS returned an error payload near {Area}", CoarseArea(lat, lng));
                 return new ClaimsResult(null, FailGap);
             }
 
@@ -89,15 +89,26 @@ public class MlrsClaimsService(
                 }
             }
             var result = new ClaimsResult(claims, null);
-            cache.Set(cacheKey, result, CacheTtl); // successes only — failure paths below skip the cache
+            cache.Set(cacheKey, result, new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = CacheTtl,
+                Size = 1,
+            }); // successes only — failure paths below skip the cache
             return result;
         }
         catch (Exception ex)
         {
-            log.LogWarning(ex, "MLRS claim check failed for {Lat},{Lng}", lat, lng);
+            log.LogWarning(ex, "MLRS claim check failed near {Area}", CoarseArea(lat, lng));
             return new ClaimsResult(null, FailGap);
         }
     }
+
+    /// <summary>
+    /// Logs never carry a user's precise position (review SR-024): 2 decimals is ~1 km, enough to
+    /// tell which region an upstream failure affects without recording where someone stood.
+    /// </summary>
+    private static string CoarseArea(double lat, double lng) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Math.Round(lat, 2):F2},{Math.Round(lng, 2):F2}");
 
     private static string? GetStr(JsonElement a, string prop) =>
         a.TryGetProperty(prop, out var v) && v.ValueKind != JsonValueKind.Null
