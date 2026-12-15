@@ -1,0 +1,9 @@
+<Project>
+  <!-- Reproducible restores: every project records its resolved package graph in a
+       committed packages.lock.json. CI restores with locked mode, so a lock file that disagrees
+       with the project files fails the build instead of silently floating. -->
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+  </PropertyGroup>
+</Project>

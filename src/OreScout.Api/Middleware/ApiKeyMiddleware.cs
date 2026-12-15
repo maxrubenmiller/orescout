@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OreScout.Api.Configuration;
 using OreScout.Api.Models;
 
 namespace OreScout.Api.Middleware;
@@ -9,13 +10,13 @@ namespace OreScout.Api.Middleware;
 /// single-user POC. /api/v1/health is exempt so monitoring can reach it.
 /// Replaced wholesale by JWT bearer when OreScout goes public (§6.2 migration).
 /// </summary>
-public class ApiKeyMiddleware(RequestDelegate next, IConfiguration config, ILogger<ApiKeyMiddleware> log)
+/// The key is resolved and validated once at startup (StartupSettings.ResolveApiKey): the process
+/// refuses to start without a usable key, so there is no "no key configured" path left here.
+public class ApiKeyMiddleware(RequestDelegate next, ApiKeySetting apiKey)
 {
     private const string HeaderName = "X-Api-Key";
 
-    // Env var wins over appsettings (prod sets ORESCOUT_API_KEY).
-    private readonly string? _expectedKey =
-        Environment.GetEnvironmentVariable("ORESCOUT_API_KEY") ?? config["ApiKey"];
+    private readonly string _expectedKey = apiKey.Value;
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -25,14 +26,6 @@ public class ApiKeyMiddleware(RequestDelegate next, IConfiguration config, ILogg
         if (path.StartsWithSegments("/api/v1/health"))
         {
             await next(context);
-            return;
-        }
-
-        if (string.IsNullOrEmpty(_expectedKey))
-        {
-            log.LogError("No API key configured (ApiKey / ORESCOUT_API_KEY). Rejecting all requests.");
-            await WriteError(context, StatusCodes.Status500InternalServerError,
-                "server_misconfigured", "API key is not configured.");
             return;
         }
 

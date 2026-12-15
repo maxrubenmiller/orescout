@@ -26,6 +26,7 @@ echo "[access] build_access.sql (4 staged sources -> tiles.access)…"
 assert_schema tiles.access geom name travel_mode is_road surface seasonal mode_detail route_id \
   src agency state_nm data_vintage source_key
 "${PSQL[@]}" -q -c "ANALYZE tiles.access;"
+publish_tiles   # tileserv_ro grant comes only from the allow-list (db/03_tile_publication.sql)
 
 # Sanity: the 3-way enum must not be a one-bucket smear (acceptance criterion). Warn loudly if
 # any bucket holds >90% of segments.

@@ -9,8 +9,10 @@ Thumbs.db
 bin/
 obj/
 *.user
-appsettings.Development.json
-appsettings.Local.json
+# Environment-specific appsettings may hold real secrets: only the committed base file is tracked.
+appsettings.*.json
+!src/OreScout.Api/appsettings.json
+secrets.json
 *.env
 
 # ---- Node / web (Phase 2) ----
@@ -25,6 +27,13 @@ web/.env.local
 .env.*
 !.env.example
 !web/.env.example
+# Key material / certificates
+*.pfx
+*.p12
+*.pem
+*.key
+*.jks
+*.keystore
 
 # ---- ETL working files (large, downloaded, never committed) ----
 # NOTE: anchored with a leading slash so this does NOT match source folders like

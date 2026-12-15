@@ -14,6 +14,18 @@ public static class ApiEndpoints
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
     private static readonly string[] ValidStatuses = ["want_to_visit", "visited"];
 
+    /// <summary>Longest geocode query accepted (also bounds the geocode cache key size).</summary>
+    private const int MaxGeocodeQueryLength = 200;
+
+    /// <summary>
+    /// Upper bound on a stored assessment_snapshot (UTF-8 bytes). The snapshot is server-built, but
+    /// its claims list comes from an upstream we don't control, so it is capped rather than trusted.
+    /// </summary>
+    private const int MaxSnapshotBytes = 64 * 1024;
+
+    /// <summary>Claims kept in a snapshot that would otherwise exceed <see cref="MaxSnapshotBytes"/>.</summary>
+    private const int SnapshotClaimsCap = 25;
+
     public static void MapApiV1(this WebApplication app)
     {
         var v1 = app.MapGroup("/api/v1");
@@ -128,6 +140,9 @@ public static class ApiEndpoints
         {
             if (string.IsNullOrWhiteSpace(q))
                 return Err(400, "bad_request", "Query parameter 'q' is required.");
+            if (q.Length > MaxGeocodeQueryLength)
+                return Err(400, "bad_request",
+                    $"Query parameter 'q' must be {MaxGeocodeQueryLength} characters or fewer.");
             try
             {
                 return Results.Ok(await geo.SearchAsync(q, ct));
@@ -177,6 +192,9 @@ public static class ApiEndpoints
 
             // Server-side snapshot at save time (§6.2 save contract).
             var assessment = await svc.AssessAsync(req.Lat, req.Lng, ct);
+            if (SerializeSnapshot(assessment) is not { } snapshot)
+                return Err(422, "assessment_too_large",
+                    "The assessment for this location is too large to save. Please contact support.");
             var pin = new Pin
             {
                 Lat = req.Lat,
@@ -185,7 +203,7 @@ public static class ApiEndpoints
                 Notes = req.Notes,
                 Status = status,
                 Tags = DeriveTags(assessment),
-                AssessmentSnapshot = JsonSerializer.Serialize(assessment, Web),
+                AssessmentSnapshot = snapshot,
                 AssessmentDate = assessment.AssessmentDate,
             };
             db.Pins.Add(pin);
@@ -196,12 +214,13 @@ public static class ApiEndpoints
         g.MapPut("/pins/{id:guid}", async (Guid id, UpdatePinRequest req,
             OreScoutDbContext db, CancellationToken ct) =>
         {
-            var pin = await db.Pins.FindAsync([id], ct);
-            if (pin is null) return Err(404, "not_found", "Pin not found.");
+            // Validate before touching the database, so bad input is always a 400.
             if (ValidateMetadata(req.Title, req.Notes) is { } err)
                 return err;
             if (!ValidStatuses.Contains(req.Status))
                 return Err(400, "bad_request", "status must be 'want_to_visit' or 'visited'.");
+            var pin = await db.Pins.FindAsync([id], ct);
+            if (pin is null) return Err(404, "not_found", "Pin not found.");
 
             // PUT edits metadata only — location + snapshot are immutable (§6.2).
             pin.Title = req.Title.Trim();
@@ -268,6 +287,38 @@ public static class ApiEndpoints
             return Err(400, "bad_request", "title must be 200 characters or fewer.");
         if (notes is { Length: > 4000 })
             return Err(400, "bad_request", "notes must be 4000 characters or fewer.");
+        // Control characters: a NUL used to reach Postgres and come back as a 500.
+        // A title is one line, so it allows none at all; notes are multi-line text, so tab, line
+        // feed and carriage return are allowed and every other C0/DEL/C1 control is refused.
+        if (title.Any(char.IsControl))
+            return Err(400, "bad_request", "title must not contain control characters.");
+        if (notes is not null && notes.Any(c => char.IsControl(c) && c is not ('\t' or '\n' or '\r')))
+            return Err(400, "bad_request", "notes must not contain control characters other than tab and line breaks.");
+        return null;
+    }
+
+    /// <summary>
+    /// Serializes the save-time snapshot, keeping it under <see cref="MaxSnapshotBytes"/>. An
+    /// oversized one (an extreme number of nearby claims) keeps the first
+    /// <see cref="SnapshotClaimsCap"/> claims plus a warning that the list was cut. Returns null if
+    /// even that is too large, so the caller can refuse the save instead of storing it.
+    /// </summary>
+    private static string? SerializeSnapshot(AssessmentResponse a)
+    {
+        var json = JsonSerializer.Serialize(a, Web);
+        if (Encoding.UTF8.GetByteCount(json) <= MaxSnapshotBytes) return json;
+
+        if (a.ActiveClaims is { Count: > SnapshotClaimsCap } claims)
+        {
+            var trimmed = a with
+            {
+                ActiveClaims = claims.Take(SnapshotClaimsCap).ToList(),
+                Warnings = [.. a.Warnings,
+                    $"Saved snapshot lists the first {SnapshotClaimsCap} of {claims.Count} nearby claims."],
+            };
+            json = JsonSerializer.Serialize(trimmed, Web);
+            if (Encoding.UTF8.GetByteCount(json) <= MaxSnapshotBytes) return json;
+        }
         return null;
     }
 

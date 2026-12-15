@@ -21,7 +21,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-PSQL="docker compose exec -T postgres psql -U postgres -d miningapp"
+# ON_ERROR_STOP: the SQL arrives on stdin, where psql otherwise reports an error and still exits 0.
+# The row-count check below catches the other silent pass: empty output.
+PSQL="docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp"
 
 # Extract the live regexes from the loader so the test can never drift from what ships.
 OTHERPUB_REGEX=$(grep -m1 "^OTHERPUB_REGEX=" scripts/etl/pull_parcels.sh | sed "s/^OTHERPUB_REGEX='//; s/'$//")
@@ -94,6 +96,12 @@ while IFS='|' read -r exp owner got; do
   if [ "$exp" = "$got" ]; then pass=$((pass+1))
   else fail=$((fail+1)); fails+=("$owner :: expected $exp, got $got"); fi
 done <<< "$OUT"
+
+expected=$(printf '%s\n' "$CASES" | grep -c '|')
+if [ $((pass+fail)) -ne "$expected" ]; then
+  echo "✗ parcel owner regex BROKEN: classified $((pass+fail)) of $expected cases (query output incomplete)" >&2
+  exit 2
+fi
 
 echo
 echo "parcel owner regex: $pass passed, $fail failed (of $((pass+fail)))"

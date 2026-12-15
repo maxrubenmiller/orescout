@@ -112,8 +112,7 @@ _rx "DROP TABLE IF EXISTS ${NEW};
      CREATE SEQUENCE ${NEW}_ogc_fid_seq OWNED BY ${NEW}.ogc_fid;
      ALTER TABLE ${NEW} ALTER COLUMN ogc_fid SET DEFAULT nextval('${NEW}_ogc_fid_seq');
      INSERT INTO ${NEW} SELECT * FROM ${LIVE};
-     SELECT setval('${NEW}_ogc_fid_seq', COALESCE((SELECT max(ogc_fid) FROM ${NEW}), 1));
-     GRANT SELECT ON ${NEW} TO tileserv_ro;" \
+     SELECT setval('${NEW}_ogc_fid_seq', COALESCE((SELECT max(ogc_fid) FROM ${NEW}), 1));" \
   || rfail "confirm-open ${ST}: could not clone ${LIVE}"
 
 echo "[confirm-open ${ST}] rebuilding rows in ${NEW} (single transaction)…"

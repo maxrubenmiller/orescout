@@ -135,6 +135,14 @@ if ! docker exec -i "$CONTAINER" psql -U "$USER_" -d "$DB" -v ON_ERROR_STOP=1 -1
   exit 1
 fi
 rm -f /tmp/orescout_apply_err_$$
+# A dump taken before the orescout_app role existed carries no grant for it, and the API connects as
+# that role: re-apply its pin privileges so a restore can never leave the API locked out.
+docker exec "$CONTAINER" psql -U "$USER_" -d "$DB" -v ON_ERROR_STOP=1 -q -c "
+  DO \$\$ BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'orescout_app') THEN
+      GRANT SELECT, INSERT, UPDATE, DELETE ON public.pins TO orescout_app;
+    END IF;
+  END \$\$;" >/dev/null
 final=$(docker exec "$CONTAINER" psql -U "$USER_" -d "$DB" -tAq -c "SELECT count(*) FROM public.pins;")
 echo "[restore] ✓ public.pins restored with $final row(s)"
 # NOT `[ test ] && echo ...` — under `set -e` that list returns 1 when the test is false, and the

@@ -110,7 +110,8 @@ WHERE c.geom IS NOT NULL AND NOT ST_IsEmpty(c.geom) AND ST_Dimension(c.geom) = 2
 -- Index name left to Postgres so a _new build cannot collide with the live table's; atomic_swap
 -- strips the '_new' infix after the rename.
 CREATE INDEX ON :lowzoom_tbl USING GIST (geom);
-GRANT SELECT ON :lowzoom_tbl TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql, which
+-- atomic_swap applies when this table goes live, so a failed/leftover _new is never published.
 
 SELECT verdict, count(*) AS polys,
        round(sum(ST_NPoints(geom))/1000.0) AS kvertices
