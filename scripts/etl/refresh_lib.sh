@@ -9,10 +9,10 @@
 # Usage (from a job script):
 #   source "$(dirname "$0")/refresh_lib.sh"
 #   refresh_lock "myjob"
-#   ... build staging + tiles.mytable_new (indexes named *_new*, GRANTs applied) ...
+#   ... build staging + tiles.mytable_new (indexes named *_new*; NO tileserv_ro grant) ...
 #   assert_schema tiles.mytable_new geom tier vintage
 #   count_gate    tiles.mytable 25          # _new within ±25% of live (skips if no live table)
-#   atomic_swap   tiles.mytable             # _new -> live in one transaction; old dropped after
+#   atomic_swap   tiles.mytable             # _new -> live + publication grants, one transaction
 #   stamp_source  mykey reference "vintage str" 180 "https://upstream/ref" ok
 #
 # Bash 3.2-safe (macOS). Functions echo progress on stdout; failures go to stderr.
@@ -26,6 +26,21 @@ REFRESH_PSQL="${REFRESH_PSQL:-docker compose exec -T postgres psql -U postgres -
 _rq()   { eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -tAq -c \"\$1\""; }   # query, print result
 _rx()   { eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -q  -c \"\$1\""; }    # execute, quiet
 rfail() { echo "✗ refresh: $*" >&2; exit 1; }
+
+# The tile publication allow-list (review SR-037/SR-014). Resolved from this file's location so
+# jobs that cd elsewhere still find it.
+_RL_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TILE_PUBLICATION_SQL="${_RL_REPO}/db/03_tile_publication.sql"
+
+# publish_tiles — (re)apply db/03_tile_publication.sql: tileserv_ro may read exactly the allow-listed
+# tiles tables. Call after any build that creates or replaces a tiles table in place; atomic_swap
+# already does it inside its own transaction.
+publish_tiles() {
+  [ -f "$TILE_PUBLICATION_SQL" ] || rfail "publish_tiles: $TILE_PUBLICATION_SQL not found"
+  eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -q" < "$TILE_PUBLICATION_SQL" >/dev/null \
+    || rfail "publish_tiles: applying the tile publication allow-list failed"
+  echo "[refresh] tile publication allow-list applied"
+}
 
 # ---- lock -------------------------------------------------------------------
 # mkdir-based (atomic on all filesystems; flock is not on macOS). Auto-released on exit.
@@ -83,10 +98,16 @@ atomic_swap() {
   local tbl="${1:?table}" sch="${1%%.*}" name="${1##*.}"
   [ "$(_rq "SELECT to_regclass('${tbl}_new') IS NOT NULL")" = "t" ] || rfail "atomic_swap: ${tbl}_new missing"
   _rx "DROP TABLE IF EXISTS ${tbl}_old;" || rfail "atomic_swap: could not clear ${tbl}_old"
-  _rx "BEGIN;
-       ALTER TABLE IF EXISTS ${tbl} RENAME TO ${name}_old;
-       ALTER TABLE ${tbl}_new RENAME TO ${name};
-       COMMIT;" || rfail "atomic_swap: swap transaction failed — live table unchanged"
+  # The publication allow-list runs INSIDE the swap transaction: grants do not follow a name, so
+  # the swapped-in table must get its tileserv_ro grant (if allow-listed) before anyone sees it.
+  [ -f "$TILE_PUBLICATION_SQL" ] || rfail "atomic_swap: $TILE_PUBLICATION_SQL not found"
+  { printf '%s\n' "BEGIN;" \
+      "ALTER TABLE IF EXISTS ${tbl} RENAME TO ${name}_old;" \
+      "ALTER TABLE ${tbl}_new RENAME TO ${name};"
+    cat "$TILE_PUBLICATION_SQL"
+    printf '%s\n' "COMMIT;"
+  } | eval "$REFRESH_PSQL -v ON_ERROR_STOP=1 -q" >/dev/null \
+    || rfail "atomic_swap: swap transaction failed — live table unchanged"
   _rx "DROP TABLE IF EXISTS ${tbl}_old;"
   # normalize index names: <anything>_new<rest> -> <anything><rest> (skip on collision)
   local idx

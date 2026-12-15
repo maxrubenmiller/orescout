@@ -66,9 +66,8 @@ CREATE INDEX ON :legality_tbl USING GIST (geom);
 CREATE INDEX ON :legality_tbl (verdict);
 CREATE INDEX ON :legality_tbl (state_nm);
 
--- pg_tileserv's low-priv role must be able to read it (§6.8). Grants follow the table through
--- the rename, so granting on _new is enough.
-GRANT SELECT ON :legality_tbl TO tileserv_ro;
+-- NOT granted to tileserv_ro here: publication is opt-in via db/03_tile_publication.sql, which
+-- atomic_swap applies when this table goes live, so a failed/leftover _new is never published.
 
 -- Stamp the data vintage into meta so /meta + the panel report the shipping version (#35).
 UPDATE public.meta SET value = 'PAD-US 4.1'                    WHERE key = 'padus_version';

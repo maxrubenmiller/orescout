@@ -87,6 +87,8 @@ namespace OreScout.Api.Migrations
 
                     b.ToTable("pins", "public", t =>
                         {
+                            t.HasCheckConstraint("ck_pins_coordinates", "lat BETWEEN -90 AND 90 AND lng BETWEEN -180 AND 180");
+
                             t.HasCheckConstraint("ck_pins_status", "status IN ('want_to_visit','visited')");
                         });
                 });

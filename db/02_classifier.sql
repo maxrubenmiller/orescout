@@ -160,3 +160,19 @@ CREATE OR REPLACE FUNCTION orescout_in_region(lat double precision, lng double p
         WHERE ST_Covers(geom, ST_SetSRID(ST_MakePoint(lng, lat), 4326)))
     END;
 $$;
+
+-- ---- Privileges (review SR-040) ----------------------------------------------------
+-- New functions are EXECUTE-able by PUBLIC by default. Only the API's role needs these
+-- (Stage-0 gate + verdict ranking); the ETL and fixtures run as the owner.
+REVOKE EXECUTE ON FUNCTION
+    orescout_rank(text), orescout_rank_verdict(int),
+    orescout_classify_padus(text, text, text), orescout_classify_sma(text),
+    orescout_base_verdict(text, text, text, text),
+    orescout_in_region(double precision, double precision)
+  FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION
+    orescout_rank(text), orescout_rank_verdict(int),
+    orescout_classify_padus(text, text, text), orescout_classify_sma(text),
+    orescout_base_verdict(text, text, text, text),
+    orescout_in_region(double precision, double precision)
+  TO orescout_app;

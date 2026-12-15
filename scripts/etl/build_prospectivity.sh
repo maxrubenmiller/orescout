@@ -40,6 +40,7 @@ echo "[prospectivity] golden-watershed fixtures gate…"
 
 # freshness registry stamps (docs/DATA_REFRESH_PLAN.md; stamp only after the gate passes)
 source scripts/etl/refresh_lib.sh
+publish_tiles   # tileserv_ro grant comes only from the allow-list (db/03_tile_publication.sql)
 stamp_source ngdb_prospectivity reference \
   "$(q "SELECT (cfg->'commodities'->0->'strings'->>'vintage_note') FROM staging.prospectivity_config")" \
   540 "https://doi.org/10.5066/P1FXE9GK" ok

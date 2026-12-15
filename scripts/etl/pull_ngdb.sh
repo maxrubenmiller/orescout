@@ -85,4 +85,4 @@ SELECT '  of which sediment (the scored medium): ' || count(*) FROM staging.ngdb
 SELECT 'staging.ngdb_chem (indicator-species rows kept, national): ' || count(*) FROM staging.ngdb_chem;
 SQL
 echo "dropped by design: all non-8-state sites (of 1,524,014 national) and all non-indicator species rows (of 59,832,162 national determinations)."
-echo "next: ./scripts/etl/pull_wbd.sh  then  docker compose exec -T postgres psql -U postgres -d miningapp < scripts/etl/build_prospectivity.sql"
+echo "next: ./scripts/etl/pull_wbd.sh  then  ./scripts/etl/build_prospectivity.sh"
