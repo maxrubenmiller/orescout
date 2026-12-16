@@ -351,7 +351,7 @@
       ],
       "access": {
         "type": "arcgis_rest",
-        "url": "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/MapServer/0",
+        "url": "https://nlsdbpubgis.blm.gov/arcgishub/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/FeatureServer/0",
         "loader": "scripts/etl/refresh_claims.sh",
         "page": 2000
       },
@@ -359,7 +359,7 @@
       "license": "public domain (BLM)",
       "attribution": "Mining claims (BLM MLRS)",
       "vintage": "BLM MLRS not-closed claims",
-      "upstream_ref": "https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/MapServer/0",
+      "upstream_ref": "https://nlsdbpubgis.blm.gov/arcgishub/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/FeatureServer/0",
       "max_age_days": 2
     },
     {
