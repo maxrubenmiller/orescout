@@ -6,6 +6,7 @@ import type { MarkerProps } from '../store';
 // Per-commodity strings (pathfinder "why" blurb, chemistry-earned line, upstream note) render from
 // config keyed by the feature's `commodity` — never hardcoded per component (TIER_B brief).
 import prospectivityConfig from '../../../config/prospectivity.json';
+import { primaryRuleSet } from '../ruleSets';
 
 interface CommodityStrings {
   pathfinder_blurb: string; chemistry_earned: string; upstream_note: string; vintage_note: string;
@@ -187,8 +188,10 @@ function AccessDetails({ p }: { p: MarkerProps }) {
 // Saved verdict ≠ current verdict — the safety-critical signal (§6.5). Shows what you
 // saved vs what the data says now; tells the user to re-verify before acting on a stale pin.
 function DriftBanner({ snapshot, live }: { snapshot: Assessment; live: Assessment }) {
-  const s = verdictMeta(snapshot.collectingStatus, snapshot.ambiguityType);
-  const l = verdictMeta(live.collectingStatus, live.ambiguityType);
+  const sr = primaryRuleSet(snapshot);
+  const lr = primaryRuleSet(live);
+  const s = verdictMeta(sr.collectingStatus, sr.ambiguityType);
+  const l = verdictMeta(lr.collectingStatus, lr.ambiguityType);
   return (
     <div className="drift" role="alert">
       <div className="drift-head">⚠ Status may have changed since you saved this</div>
@@ -203,7 +206,10 @@ function DriftBanner({ snapshot, live }: { snapshot: Assessment; live: Assessmen
 }
 
 function Result({ a, lat, lng, showSaveForm }: { a: Assessment; lat: number; lng: number; showSaveForm: boolean }) {
-  const v = verdictMeta(a.collectingStatus, a.ambiguityType);
+  // Verdict, reason, warnings, cannot-model and disclaimer belong to a rule set; manager, unit,
+  // claims and data gaps describe the land and are shared by every rule set.
+  const r = primaryRuleSet(a);
+  const v = verdictMeta(r.collectingStatus, r.ambiguityType);
   return (
     <>
       <div className={`verdict ${v.cls}`}>
@@ -212,22 +218,22 @@ function Result({ a, lat, lng, showSaveForm }: { a: Assessment; lat: number; lng
       {/* Non-YELLOW: the plain reason (or verdict blurb) is the headline. YELLOW leads with the
           plain-language guidance instead (below); its raw agency/designation code is demoted to a
           de-emphasized "Basis" line, so the user never reads a cryptic code as the headline. */}
-      {a.collectingStatus !== 'YELLOW' && (
-        <p className="reason">{a.collectingStatusReason || v.blurb}</p>
+      {r.collectingStatus !== 'YELLOW' && (
+        <p className="reason">{r.collectingStatusReason || v.blurb}</p>
       )}
       {/* The two kinds of YELLOW read very differently (§4.1.1) — say WHICH one this is and what to
           do about it, in plain words. This is the headline line for YELLOW. */}
-      {a.collectingStatus === 'YELLOW' && (
+      {r.collectingStatus === 'YELLOW' && (
         <p className="reason">
-          {a.ambiguityType === 'UNKNOWN'
+          {r.ambiguityType === 'UNKNOWN'
             ? 'No public-land record covers this spot — most often that means unmapped private land. Verify ownership before entering, and lean toward staying out.'
             : 'This is a recognized designation with its own rules (permits are common). Contact the managing agency for this unit\u2019s collecting policy before you go.'}
         </p>
       )}
       {/* KNOWN's raw agency/designation code — kept for detail, de-emphasized below the guidance.
           (UNKNOWN's code is redundant with the plain "no record" text, so it is omitted.) */}
-      {a.collectingStatus === 'YELLOW' && a.ambiguityType !== 'UNKNOWN' && a.collectingStatusReason && (
-        <p className="reason-detail muted small">Basis: {a.collectingStatusReason}</p>
+      {r.collectingStatus === 'YELLOW' && r.ambiguityType !== 'UNKNOWN' && r.collectingStatusReason && (
+        <p className="reason-detail muted small">Basis: {r.collectingStatusReason}</p>
       )}
 
       {(a.landManager || a.unitName) && (
@@ -240,8 +246,8 @@ function Result({ a, lat, lng, showSaveForm }: { a: Assessment; lat: number; lng
 
       <Claims a={a} />
 
-      {a.warnings.length > 0 && (
-        <ul className="warnings">{a.warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}</ul>
+      {r.warnings.length > 0 && (
+        <ul className="warnings">{r.warnings.map((w, i) => <li key={i}>⚠ {w}</li>)}</ul>
       )}
       {a.dataGaps.length > 0 && (
         <ul className="datagaps">{a.dataGaps.map((g, i) => <li key={i}>ℹ {g}</li>)}</ul>
@@ -252,14 +258,14 @@ function Result({ a, lat, lng, showSaveForm }: { a: Assessment; lat: number; lng
           cached point — without the key, a save at point B leaks "✓ Saved" onto point A. */}
       {showSaveForm && <SaveForm key={`${lat},${lng}`} lat={lat} lng={lng} />}
 
-      {a.cannotModel.length > 0 && (
+      {r.cannotModel.length > 0 && (
         <p className="cannot-model">
           <span className="cannot-label">Not modeled — verify separately:</span>{' '}
-          {a.cannotModel.join(', ')}
+          {r.cannotModel.join(', ')}
         </p>
       )}
       {a.dataVintage && <p className="vintage">Data: {a.dataVintage}</p>}
-      <p className="disclaimer">{a.disclaimer}</p>
+      <p className="disclaimer">{r.disclaimer}</p>
     </>
   );
 }

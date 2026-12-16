@@ -16,7 +16,7 @@ field() { python3 -c "import sys,json;print(json.load(sys.stdin)$1)"; }
 echo "creating drift pin…"
 DRIFT=$(mkpin "__snap_drift__")
 DRIFT_ID=$(echo "$DRIFT" | field "['id']")
-DRIFT_V=$(echo "$DRIFT" | field "['assessmentSnapshot']['collectingStatus']")
+DRIFT_V=$(echo "$DRIFT" | field "['assessmentSnapshot']['rules'][0]['collectingStatus']")
 echo "  drift pin $DRIFT_ID — server snapshot verdict = $DRIFT_V (expected RED)"
 
 echo "creating stable pin…"
@@ -33,7 +33,7 @@ trap cleanup EXIT
 # Simulate "saved when it was Open, land later restricted": flip the STORED snapshot to GREEN.
 echo "mutating drift pin snapshot RED→GREEN (simulating a land-status change since save)…"
 docker compose exec -T postgres psql -tAq -U postgres -d miningapp -c \
-  "UPDATE public.pins SET assessment_snapshot = jsonb_set(jsonb_set(assessment_snapshot, '{collectingStatus}', '\"GREEN\"'::jsonb), '{ambiguityType}', 'null'::jsonb) WHERE id='$DRIFT_ID';"
+  "UPDATE public.pins SET assessment_snapshot = jsonb_set(jsonb_set(assessment_snapshot, '{rules,0,collectingStatus}', '\"GREEN\"'::jsonb), '{rules,0,ambiguityType}', 'null'::jsonb) WHERE id='$DRIFT_ID';"
 
 echo "running headless contract test…"
 node "$SCRIPT_DIR/diag_snapshot.mjs"

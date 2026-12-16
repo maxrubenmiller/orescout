@@ -64,6 +64,26 @@ Overlapping land features, two data sources disagreeing, the confirm-open overla
 
 **Rank 0 means "no signal," and no polygon is written at all.** That is what produces the *possibly private* answer at request time.
 
+### Rule sets — one verdict per kind of collecting
+
+Different materials fall under different law. Gold, silver, copper and the other **locatable** minerals follow the 1872 Mining Law. Agate, jasper, petrified wood and obsidian fall under BLM's casual-collecting limits instead (weight caps, hand tools only, no developed recreation sites). Vertebrate fossils are prohibited on federal land without a permit. The same point of ground can therefore be open for a gold pan and closed for a fossil hunter.
+
+The engine models one of these today: **`locatable`**. The API is shaped for more:
+
+- **The user never says what they are collecting.** `/assessment` takes only `lat, lng` and answers for **every** rule set the engine models.
+- **The answer is a list.** The response carries facts about the land that every rule set shares (manager, unit, protection status, nearby claims, data gaps, vintage), plus `rules[]`: one entry per rule set, each with its own `regime` id, `label`, verdict, ambiguity, reason, warnings, not-modelled list and disclaimer. Today that list has exactly one entry.
+- **Saved pins keep the whole list.** A pin's snapshot records which rule sets existed when it was saved and what each said.
+- **"Most restrictive wins" applies *within* a rule set, never *across* them.** Rule sets are separate answers to separate questions. When they disagree, the interface shows a **split badge**, one segment per rule set, rather than collapsing them into a single colour.
+
+**Adding a rule set** (the rockhound work):
+
+1. A new, permanent `regime` id and label. Never rename or reuse an id: saved pins refer to it.
+2. Its own verdict logic, not a modification of an existing rule set. Adding it must leave every existing rule set's verdict unchanged, proven by the existing fixtures and golden coordinates.
+3. Its own rules text (limits, tools, excluded sites, closures).
+4. Its own safety gates at the same bar as §6: rule fixtures, golden coordinates, and an output-property check that it never says GREEN over ground that is closed *for that rule set*.
+5. The split badge on the result card and the map pin.
+6. Older pins stay exactly as saved. A pin saved before the new rule set existed lists only the rule sets of its day, and says so; it is never re-coloured.
+
 ---
 
 ## 3. The decision pipeline
@@ -505,7 +525,7 @@ A fifth is scoped out by design: **state-specific activity permits** (for exampl
 | **Withdrawals** | Beyond what the base data encodes as military or a designation |
 | **Local ordinances** | Extensively researched (see §8) but not encoded. The engine sees "local government owns this" and says cautious |
 | **Per-unit state-park permit regimes** | All collapsed into "state park = prohibited" |
-| **Activity type** | The app never asks what the user intends to do; rules are general for casual hobby use |
+| **Activity type** | The app never asks what the user intends to do; rules are general for casual hobby use. Every rule set the engine models is answered on every click (see §2, "Rule sets"); only `locatable` exists today |
 | **Split estate** | Beyond the one narrative message on the claim-over-unknown path |
 | **Archaeological-resources law specifics** | Flagged as cautionary, not resolved |
 | **Historic sites with no data signal** | A known open defect — see below |

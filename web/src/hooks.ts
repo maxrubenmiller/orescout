@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import type { Assessment, CreatePinRequest, LatLng, PinStatus } from './types';
+import { verdictChanged } from './ruleSets';
 
 export function useAssessment(point: LatLng | null) {
   return useQuery({
@@ -38,8 +39,7 @@ export function useActiveAssessment(point: LatLng | null, viewedPinId: string | 
     isSnapshotView &&
     snapshot != null &&
     live.data != null &&
-    (snapshot.collectingStatus !== live.data.collectingStatus ||
-      snapshot.ambiguityType !== live.data.ambiguityType);
+    verdictChanged(snapshot, live.data);
 
   // Snapshot view where the background live re-check FAILED: drift can't be detected, so the
   // saved verdict may be silently stale — the panel must warn rather than swallow the error.

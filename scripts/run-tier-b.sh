@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tier-B golden-coordinate integration fixtures (docs/planning/PROJECT_PLAN.md §6.4.2). For each point asserts:
-#   1) live /assessment collectingStatus (+ ambiguityType where pinned) == expected, AND
+#   1) live /assessment locatable rule set collectingStatus (+ ambiguityType where pinned) == expected, AND
 #   2) the direct tiles.legality_polygons most-restrictive lookup == expected tileBase
 # i.e. the C# assessment engine and the baked tile data agree at real coordinates of known type.
 # Doubles as the regression gate for ETL re-runs (e.g. PAD-US 4.2): a flip means a unit was recoded
@@ -42,7 +42,7 @@ while IFS=$'\t' read -r name lat lng expect amb tilebase; do
   resp=$(curl -s --max-time 15 -H "X-Api-Key: $KEY" "$API/assessment?lat=$lat&lng=$lng")
   parsed=$(printf '%s' "$resp" | python3 -c 'import sys,json
 try:
-  d=json.load(sys.stdin); print((d.get("collectingStatus") or "")+"|"+(d.get("ambiguityType") or ""))
+  d=json.load(sys.stdin); r=next((x for x in d.get("rules") or [] if x.get("regime")=="locatable"), {}); print((r.get("collectingStatus") or "")+"|"+(r.get("ambiguityType") or ""))
 except Exception: print("|")' 2>/dev/null)
   status="${parsed%%|*}"; ambt="${parsed##*|}"
   tile="${TILEMAP[$i]:-}"
