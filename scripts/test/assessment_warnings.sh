@@ -49,20 +49,20 @@ get() { curl -s --max-time 20 -H "X-Api-Key: $KEY" "$BASE/assessment?$1"; }
 echo "asserting §6.4 boundary + warning behavior:"
 
 r=$(get "$ON_BOUNDARY")
-status=$(printf '%s' "$r" | python3 -c 'import sys,json; print(json.load(sys.stdin)["collectingStatus"])' 2>/dev/null)
+status=$(printf '%s' "$r" | python3 -c 'import sys,json; print(next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["collectingStatus"])' 2>/dev/null)
 check "point ON WSA boundary -> RED (ST_Covers)" "$([ "$status" = "RED" ] && echo 1 || echo 0)" "status=$status"
 
 r=$(get "$NEAR_RED")
-status=$(printf '%s' "$r" | python3 -c 'import sys,json; print(json.load(sys.stdin)["collectingStatus"])' 2>/dev/null)
+status=$(printf '%s' "$r" | python3 -c 'import sys,json; print(next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["collectingStatus"])' 2>/dev/null)
 check "point 157m outside WSA -> still GREEN" "$([ "$status" = "GREEN" ] && echo 1 || echo 0)" "status=$status"
-nearw=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=json.load(sys.stdin)["warnings"]; print(any(w.startswith("Near boundary of") for w in ws))' 2>/dev/null)
-check "…and carries 'Near boundary of …' warning" "$([ "$nearw" = "True" ] && echo 1 || echo 0)" "warnings=$(printf '%s' "$r" | python3 -c 'import sys,json; print(json.load(sys.stdin)["warnings"])' 2>/dev/null)"
-stale=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=json.load(sys.stdin)["warnings"]; print(any("outdated" in w for w in ws))' 2>/dev/null)
+nearw=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["warnings"]; print(any(w.startswith("Near boundary of") for w in ws))' 2>/dev/null)
+check "…and carries 'Near boundary of …' warning" "$([ "$nearw" = "True" ] && echo 1 || echo 0)" "warnings=$(printf '%s' "$r" | python3 -c 'import sys,json; print(next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["warnings"])' 2>/dev/null)"
+stale=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["warnings"]; print(any("outdated" in w for w in ws))' 2>/dev/null)
 check "…and carries stale-vintage warning (PAD-US 2024, now >= 2y)" "$([ "$stale" = "True" ] && echo 1 || echo 0)" ""
 
 r=$(get "$ON_BOUNDARY")
-nearw=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=json.load(sys.stdin)["warnings"]; print(any(w.startswith("Near boundary of") for w in ws))' 2>/dev/null)
-check "point INSIDE RED gets no near-boundary warning for its own unit" "$([ "$nearw" = "False" ] && echo 1 || echo 0)" "warnings=$(printf '%s' "$r" | python3 -c 'import sys,json; print(json.load(sys.stdin)["warnings"])' 2>/dev/null)"
+nearw=$(printf '%s' "$r" | python3 -c 'import sys,json; ws=next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["warnings"]; print(any(w.startswith("Near boundary of") for w in ws))' 2>/dev/null)
+check "point INSIDE RED gets no near-boundary warning for its own unit" "$([ "$nearw" = "False" ] && echo 1 || echo 0)" "warnings=$(printf '%s' "$r" | python3 -c 'import sys,json; print(next(x for x in json.load(sys.stdin)["rules"] if x["regime"]=="locatable")["warnings"])' 2>/dev/null)"
 
 echo
 echo "$pass passed, $fail failed"

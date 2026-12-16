@@ -11,19 +11,28 @@ export interface ActiveClaim {
   mlrsUrl: string;
 }
 
-export interface Assessment {
+/** The verdict for one collecting rule set ("regime") at a point. Mirrors RuleSetAssessment (C#). */
+export interface RuleSetAssessment {
+  regime: string; // 'locatable' today; rockhound rule sets are added later as new ids
+  label: string; // e.g. 'Gold & other locatable minerals'
   collectingStatus: CollectingStatus;
   ambiguityType: AmbiguityType;
   collectingStatusReason: string;
+  warnings: string[];
+  cannotModel: string[];
+  disclaimer: string;
+}
+
+/** /assessment: facts about the land, shared by every rule set, plus one verdict per rule set.
+ *  The user never picks what they are collecting — every rule set is answered on every click. */
+export interface Assessment {
+  rules: RuleSetAssessment[];
   landManager: string | null;
   unitName: string | null;
   protectionStatus: string | null;
   activeClaims: ActiveClaim[] | null; // null = not checked
-  warnings: string[];
-  cannotModel: string[];
   dataGaps: string[];
   dataVintage: string | null;
-  disclaimer: string;
   assessmentDate: string;
 }
 

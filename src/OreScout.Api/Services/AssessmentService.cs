@@ -34,10 +34,10 @@ public class AssessmentService(NpgsqlDataSource db, IClaimsService claims, IConf
         // ---- Stage 0: in-region gate ---------------------------------------
         if (!await InRegionAsync(conn, lat, lng, ct))
         {
-            return Base(now) with
+            return new AssessmentResponse
             {
-                CollectingStatus = "OUT_OF_REGION",
-                CollectingStatusReason = _outOfRegionReason,
+                Rules = [Locatable("OUT_OF_REGION", null, _outOfRegionReason, [])],
+                AssessmentDate = now,
             };
         }
 
@@ -128,18 +128,13 @@ public class AssessmentService(NpgsqlDataSource db, IClaimsService claims, IConf
 
         return new AssessmentResponse
         {
-            CollectingStatus = status,
-            AmbiguityType = ambiguity,
-            CollectingStatusReason = reason,
+            Rules = [Locatable(status, ambiguity, reason, warnings)],
             LandManager = landManager,
             UnitName = unitName,
             ProtectionStatus = protection,
             ActiveClaims = activeClaims,
-            Warnings = warnings,
-            CannotModel = [.. AssessmentText.CannotModel],
             DataGaps = dataGaps,
             DataVintage = dataVintage ?? "not yet ingested (Phase-1 ETL pending)",
-            Disclaimer = AssessmentText.Disclaimer,
             AssessmentDate = now,
         };
     }
@@ -171,15 +166,21 @@ public class AssessmentService(NpgsqlDataSource db, IClaimsService claims, IConf
         ("YELLOW", "UNKNOWN",
          "No land-management data here — treat as possibly private; verify ownership before entering.");
 
-    private AssessmentResponse Base(DateTimeOffset now) => new()
+    /// <summary>
+    /// The locatable rule set's entry: gold and the other Mining Law minerals. Today's whole engine
+    /// answers for this rule set only.
+    /// </summary>
+    private static RuleSetAssessment Locatable(
+        string status, string? ambiguity, string reason, List<string> warnings) => new()
     {
-        CollectingStatus = "YELLOW",
-        CollectingStatusReason = "",
-        Warnings = [],
+        Regime = RuleSets.Locatable,
+        Label = RuleSets.LocatableLabel,
+        CollectingStatus = status,
+        AmbiguityType = ambiguity,
+        CollectingStatusReason = reason,
+        Warnings = warnings,
         CannotModel = [.. AssessmentText.CannotModel],
-        DataGaps = [],
         Disclaimer = AssessmentText.Disclaimer,
-        AssessmentDate = now,
     };
 
     private static async Task<bool> InRegionAsync(NpgsqlConnection conn, double lat, double lng, CancellationToken ct)

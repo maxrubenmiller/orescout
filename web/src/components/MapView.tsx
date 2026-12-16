@@ -7,6 +7,7 @@ import {
   basemapTiles, buildStyle, emptyFC, makeChevron, makeHatch, outOfScopeMaskFilter, pointFC,
   ACCESS_LAYER_IDS, ALL_ACCESS_LAYER_IDS, PROSPECTIVITY_IMAGES, PROSPECTIVITY_LAYER_IDS,
 } from '../map/style';
+import { primaryRuleSet } from '../ruleSets';
 
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -32,7 +33,7 @@ export default function MapView() {
   // Same resolver the panel uses (React Query dedupes by key) — drives the pin's verdict
   // color. For a viewed saved pin this is the SNAPSHOT verdict, not a fresh live one.
   const active = useActiveAssessment(selectedPoint, viewedPinId);
-  const selectedVerdict = active.display?.collectingStatus ?? 'LOADING';
+  const selectedVerdict = active.display ? primaryRuleSet(active.display).collectingStatus : 'LOADING';
 
   // Create the map once.
   useEffect(() => {
