@@ -57,9 +57,17 @@ public sealed class FakeAssessmentService : IAssessmentService
         Calls++;
         return Task.FromResult(new AssessmentResponse
         {
-            CollectingStatus = "GREEN",
-            CollectingStatusReason = $"fake verdict for {lat},{lng}",
-            Disclaimer = "test",
+            Rules =
+            [
+                new RuleSetAssessment
+                {
+                    Regime = RuleSets.Locatable,
+                    Label = RuleSets.LocatableLabel,
+                    CollectingStatus = "GREEN",
+                    CollectingStatusReason = $"fake verdict for {lat},{lng}",
+                    Disclaimer = "test",
+                },
+            ],
             AssessmentDate = DateTimeOffset.UnixEpoch,
         });
     }

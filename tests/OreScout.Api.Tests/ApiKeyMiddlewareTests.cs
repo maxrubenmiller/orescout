@@ -35,7 +35,7 @@ public class ApiKeyMiddlewareTests(ApiFactory factory) : IClassFixture<ApiFactor
 
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<AssessmentResponse>();
-        Assert.Equal("GREEN", body!.CollectingStatus);
+        Assert.Equal("GREEN", Assert.Single(body!.Rules).CollectingStatus);
     }
 
     [Fact]

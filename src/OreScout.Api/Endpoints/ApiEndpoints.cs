@@ -313,7 +313,7 @@ public static class ApiEndpoints
             var trimmed = a with
             {
                 ActiveClaims = claims.Take(SnapshotClaimsCap).ToList(),
-                Warnings = [.. a.Warnings,
+                DataGaps = [.. a.DataGaps,
                     $"Saved snapshot lists the first {SnapshotClaimsCap} of {claims.Count} nearby claims."],
             };
             json = JsonSerializer.Serialize(trimmed, Web);
@@ -344,7 +344,10 @@ public static class ApiEndpoints
                 _ => m
             });
 
-        var legal = (a.CollectingStatus, a.AmbiguityType) switch
+        // The legal-status tag comes from the locatable rule set: pins are tagged for gold today.
+        // When rockhound rule sets arrive, decide whether tags name every rule set's verdict.
+        var locatable = a.Rules.FirstOrDefault(r => r.Regime == RuleSets.Locatable);
+        var legal = (locatable?.CollectingStatus, locatable?.AmbiguityType) switch
         {
             ("RED", _) => "Prohibited",
             ("YELLOW", "UNKNOWN") => "Possibly Private",

@@ -1,24 +1,54 @@
 namespace OreScout.Api.Models;
 
-// ---- Assessment (canonical response — docs/planning/PROJECT_PLAN.md §6.2) -----------------
-// Serialized camelCase (ASP.NET web defaults). warnings/cannotModel/dataGaps are
-// always arrays (never null). collectingStatus ∈ GREEN|YELLOW|RED|OUT_OF_REGION.
-// ambiguityType ∈ KNOWN|UNKNOWN|null (non-null only when collectingStatus=YELLOW).
+// ---- Assessment (canonical response — docs/product/02-legality-engine.md, "Rule sets") ------
+// Serialized camelCase (ASP.NET web defaults). The response is split in two:
+//   * facts about the LAND, which every rule set shares (manager, unit, claims, data gaps); and
+//   * Rules — one verdict per collecting rule set ("regime"). The user never says what they are
+//     collecting: every click answers for every rule set we model. Today that is one entry,
+//     "locatable" (gold and the other Mining Law minerals). Rockhound rule sets (casual collecting,
+//     fossils) are added as further entries; see RuleSets below for the rules of adding one.
+// All lists are always arrays (never null) except ActiveClaims, where null = NOT checked.
 public record AssessmentResponse
 {
-    public required string CollectingStatus { get; init; }
-    public string? AmbiguityType { get; init; }
-    public required string CollectingStatusReason { get; init; }
+    public required List<RuleSetAssessment> Rules { get; init; }
     public string? LandManager { get; init; }
     public string? UnitName { get; init; }
     public string? ProtectionStatus { get; init; }
     public List<ActiveClaim>? ActiveClaims { get; init; }   // null = NOT checked (see DataGaps)
-    public List<string> Warnings { get; init; } = [];
-    public List<string> CannotModel { get; init; } = [];
     public List<string> DataGaps { get; init; } = [];
     public string? DataVintage { get; init; }
-    public required string Disclaimer { get; init; }
     public DateTimeOffset AssessmentDate { get; init; }
+}
+
+/// <summary>
+/// The verdict for one collecting rule set at this point.
+/// collectingStatus ∈ GREEN|YELLOW|RED|OUT_OF_REGION.
+/// ambiguityType ∈ KNOWN|UNKNOWN|null (non-null only when collectingStatus=YELLOW).
+/// </summary>
+public record RuleSetAssessment
+{
+    public required string Regime { get; init; }
+    public required string Label { get; init; }
+    public required string CollectingStatus { get; init; }
+    public string? AmbiguityType { get; init; }
+    public required string CollectingStatusReason { get; init; }
+    public List<string> Warnings { get; init; } = [];
+    public List<string> CannotModel { get; init; } = [];
+    public required string Disclaimer { get; init; }
+}
+
+/// <summary>
+/// The collecting rule sets the engine models. Adding one (the rockhound work):
+///   * give it a new, permanent id — never rename or reuse an existing one, because saved pins
+///     store these ids in their snapshots;
+///   * give it its own verdict logic and its own safety gates; adding it must not change the
+///     verdict of any existing rule set;
+///   * the web app shows one badge segment per rule set (the "split badge").
+/// </summary>
+public static class RuleSets
+{
+    public const string Locatable = "locatable";
+    public const string LocatableLabel = "Gold & other locatable minerals";
 }
 
 public record ActiveClaim(
