@@ -24,7 +24,7 @@ INSERT INTO public.data_sources
   ('mlrs_claims', 'claims',
    'BLM MLRS not-closed claims (as of ' || coalesce((SELECT value FROM public.meta WHERE key='claims_as_of'), 'unknown') || ')',
    coalesce((SELECT value FROM public.meta WHERE key='claims_as_of')::timestamptz, NULL), 2, 'ok',
-   'https://gis.blm.gov/nlsdb/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/MapServer/0'),
+   'https://nlsdbpubgis.blm.gov/arcgishub/rest/services/HUB/BLM_Natl_MLRS_Mining_Claims_Not_Closed/FeatureServer/0'),
   ('mrds', 'reference', 'USGS MRDS (static — USGS stopped updates 2011)', '2026-07-09', NULL, 'ok',
    'USGS MRDS Compact FeatureServer'),
   ('ca_streams', 'reference', 'California Streams © CDFW (NHD-derived, static ~2020)', '2026-06-23', NULL, 'ok',
