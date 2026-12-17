@@ -68,6 +68,8 @@ a { color: #2563eb; }
 .geo-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .geo-kind { flex: none; font-size: 10px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--muted); }
 .geo-empty { padding: 9px; font-size: 13px; color: var(--muted); }
+/* Provider credit under place results (required by the search provider's terms). */
+.geo-attrib { padding: 5px 9px; font-size: 11px; color: var(--muted); border-top: 1px solid #eee; text-align: right; }
 
 /* ---- Panels ---- */
 .panel { background: #fff; box-shadow: 0 2px 16px rgba(0,0,0,0.18); }

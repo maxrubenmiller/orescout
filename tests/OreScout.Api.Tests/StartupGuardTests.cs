@@ -1,4 +1,7 @@
 using System.Net;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
 using OreScout.Api.Configuration;
 using OreScout.Api.Tests.Infrastructure;
 
@@ -6,7 +9,8 @@ namespace OreScout.Api.Tests;
 
 /// <summary>
 /// Outside Development the API must refuse to start with the committed default key, a set-but-blank
-/// ORESCOUT_API_KEY, the placeholder geocoder contact, or rate limiting switched off.
+/// ORESCOUT_API_KEY, a missing Geoapify key, the placeholder geocoder contact (Nominatim provider),
+/// or rate limiting switched off.
 /// Development keeps working with the committed defaults.
 /// </summary>
 public class StartupGuardTests
@@ -44,11 +48,59 @@ public class StartupGuardTests
     [Fact]
     public void Production_refuses_the_placeholder_geocoder_contact() =>
         AssertRefusesToStart("Production",
-            S(("Nominatim:ContactEmail", StartupSettings.PlaceholderGeocoderContact)), "geocoder contact");
+            S(("Geocoder:Provider", "nominatim"),
+              ("Nominatim:ContactEmail", StartupSettings.PlaceholderGeocoderContact)), "geocoder contact");
 
     [Fact]
     public void Production_refuses_a_missing_geocoder_contact() =>
-        AssertRefusesToStart("Production", S(("Nominatim:ContactEmail", "")), "geocoder contact");
+        AssertRefusesToStart("Production",
+            S(("Geocoder:Provider", "nominatim"), ("Nominatim:ContactEmail", "")), "geocoder contact");
+
+    [Fact]
+    public void Production_refuses_a_missing_geoapify_key() =>
+        AssertRefusesToStart("Production", S(("Geoapify:ApiKey", "")), "No Geoapify key");
+
+    [Fact]
+    public void Production_refuses_a_set_but_blank_geoapify_env_var() =>
+        AssertRefusesToStart("Production", S((StartupSettings.GeoapifyKeyEnvVar, " ")), "set but empty");
+
+    [Fact]
+    public void Any_environment_refuses_an_unknown_provider() =>
+        AssertRefusesToStart("Development", S(("Geocoder:Provider", "bing")), "Unknown Geocoder:Provider");
+
+    [Fact]
+    public void Production_does_not_need_a_contact_when_geoapify_is_used()
+    {
+        using var f = new ConfiguredApiFactory("Production", S(
+            ("ApiKey", "a-real-production-key"), ("Nominatim:ContactEmail", "")));
+        Assert.Equal(StartupSettings.ProviderGeoapify,
+            StartupSettings.ResolveGeocoder(Cfg(("Geoapify:ApiKey", "k")), Env("Production")).Provider);
+        f.CreateClient(); // starts: the Nominatim contact is only required for the Nominatim provider
+    }
+
+    [Fact]
+    public void Development_without_a_geoapify_key_falls_back_to_nominatim()
+    {
+        var choice = StartupSettings.ResolveGeocoder(
+            Cfg(("Geoapify:ApiKey", ""), ("Nominatim:ContactEmail", StartupSettings.PlaceholderGeocoderContact)),
+            Env("Development"));
+        Assert.Equal(StartupSettings.ProviderNominatim, choice.Provider);
+        Assert.True(choice.FellBack);
+    }
+
+    [Fact]
+    public void The_geoapify_env_var_wins_over_config()
+    {
+        var choice = StartupSettings.ResolveGeocoder(
+            Cfg(("Geoapify:ApiKey", "config-key"), (StartupSettings.GeoapifyKeyEnvVar, "env-key")),
+            Env("Production"));
+        Assert.Equal("env-key", choice.GeoapifyKey);
+    }
+
+    private static IConfiguration Cfg(params (string Key, string? Value)[] kv) =>
+        new ConfigurationBuilder().AddInMemoryCollection(S(kv)).Build();
+
+    private static IHostEnvironment Env(string name) => new HostingEnvironment { EnvironmentName = name };
 
     [Fact]
     public void Production_refuses_disabled_rate_limiting() =>
