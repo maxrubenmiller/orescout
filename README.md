@@ -50,7 +50,7 @@ flowchart LR
     end
     subgraph Live["Live services"]
         MLRS["BLM mining claims"]
-        NOM["Nominatim geocoding"]
+        NOM["Geoapify geocoding"]
     end
     subgraph ETL["ETL pipeline"]
         SRC["Federal & state datasets<br/>(PAD-US, BLM, USGS, USFS)"]
@@ -121,7 +121,7 @@ the data is covered in [docs/DEVELOPER_NOTES.md](docs/DEVELOPER_NOTES.md).
 
 The credentials in `docker-compose.yml`, `appsettings.json` and `web/.env.example` are local-only
 defaults. See [.env.example](.env.example). Outside the `Development` environment the API refuses to
-start until `ORESCOUT_API_KEY` and `ORESCOUT_GEOCODER_CONTACT` are set to real values.
+start until `ORESCOUT_API_KEY` and `ORESCOUT_GEOAPIFY_API_KEY` are set to real values.
 
 A database created before the `orescout_app` role existed needs a one-time
 `./scripts/ops/apply_db_roles.sh` (idempotent; changes privileges only, no data).

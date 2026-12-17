@@ -67,6 +67,12 @@ export interface GeocodeResult {
   type: string | null;
 }
 
+export interface GeocodeResponse {
+  results: GeocodeResult[];
+  /** Credit line the search provider requires next to its results; null when none applies. */
+  attribution?: string | null;
+}
+
 export interface Meta {
   padUsVersion: string | null;
   padUsDate: string | null;

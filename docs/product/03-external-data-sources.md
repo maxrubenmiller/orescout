@@ -20,7 +20,7 @@ flowchart LR
         B3 --> B4["Vector tiles from our own tile server"]
     end
     subgraph RT["RUNTIME — hit on every user action"]
-        R1["Nominatim geocoding<br/>via our API"]
+        R1["Geoapify geocoding<br/>via our API"]
         R2["BLM mining claims<br/>via our API"]
         R3["Basemap tiles<br/>browser → CDN direct"]
     end
@@ -237,35 +237,27 @@ Also not in the registry.
 
 These are the three things that scale with traffic. Two carry commercial and legal considerations.
 
-### 3.1 Geocoding — Nominatim (OpenStreetMap) — ⚠ **a stated launch blocker**
+### 3.1 Geocoding — Geoapify (OpenStreetMap data)
 
 | | |
 |---|---|
-| **What** | Place-name search in the search bar |
-| **How** | Proxied through our own API — never called from the browser |
+| **What** | Place-name search in the search bar (type-ahead) |
+| **How** | Proxied through our own API — never called from the browser, so the provider key stays on the server |
+| **Provider** | Geoapify autocomplete, selected by `Geocoder:Provider` (default `geoapify`). Key in `ORESCOUT_GEOAPIFY_API_KEY`; outside Development the API refuses to start without it |
 | **Timeout** | 10 seconds |
-| **Rate limiting** | A process-wide gate spacing upstream calls at least 1 second apart, plus a 24-hour cache |
+| **Rate limiting** | Upstream calls spaced at least 250 ms apart (free plan: 5 requests/second), a 24-hour cache, and the per-IP limit of 30 searches a minute, which also protects the daily credit quota |
 | **Failure** | HTTP 503 `geocode_unavailable` — retryable, not a generic error |
+| **Attribution** | "Search by Geoapify · © OpenStreetMap contributors" under place results (required on the free plan; OSM credit always) |
 
-**Three design details worth knowing:**
+**Design details worth knowing:**
 
-- **Results are biased to the west, then filtered exactly.** Nominatim ranks its top results by *global* importance, so without a western bias a common name like "Bear Creek" returns only Appalachian hits and nothing western survives our state filter. The bias shapes the candidate pool; the exact per-state filter is authoritative.
-- **Empty results are cached too** — "no matches" is an answer, and caching it protects the upstream service.
-- **Failures are never cached**, so recovery is immediate.
-- **The geocoder is proxied specifically so the provider can be swapped without touching any client.**
+- **Results are restricted to the western box, then filtered exactly.** With only a bias, names common elsewhere ("Rhyolite", "Clear Creek") return only out-of-region places and nothing survives our state filter. The box restricts the candidate pool; the exact per-state filter is authoritative.
+- **Empty results are cached too** — "no matches" is an answer. **Failures are never cached**, so recovery is immediate.
+- **The geocoder is proxied specifically so the provider can be swapped without touching any client.** Nominatim remains as a fallback provider (`Geocoder:Provider = nominatim`), used automatically in Development when no Geoapify key is set. The public Nominatim instance's usage policy forbids autocomplete and production-scale use, so it is not a production option.
 
-**⚠ The commercial problem, stated plainly.** The public OpenStreetMap Nominatim instance's usage policy prohibits **exactly what a public OreScout would do to it**: an absolute 1 request per second, **no autocomplete**, moderate user bases only, and access withdrawable *without notice*. The app's type-ahead dropdown *is* the autocomplete pattern the policy forbids. The 1-second gate and 24-hour cache keep the proof-of-concept compliant on load, but they do not make the usage pattern policy-compliant at scale.
+**Known gaps.** Geoapify's data is OpenStreetMap only. In a 32-search test of prospector-style queries it found 23 places outright; it misses some mountain ranges, mining districts and creeks that OpenStreetMap does not name well. A local place-name layer built from USGS GNIS (public domain) plus the MRDS mine records already in the database would cover these, and is the planned follow-up.
 
-**This is recorded as a launch blocker, not a polish item.** Alternatives are already priced:
-
-| Option | Free tier | Paid |
-|---|---|---|
-| **LocationIQ** | 5,000 req/day with attribution | $100/mo → 25,000/day |
-| **Geoapify** | 3,000 credits/day, commercial use OK | $59/mo → 10,000/day |
-| **OpenCage** | Testing only | $50/mo → 10,000/day |
-| **Self-hosted Photon** | — | A ~8–16 GB VM; cheapest at scale, most operational work |
-
-Because the geocoder is proxied, **switching is a configuration change.**
+**Open commercial questions.** Geoapify's free plan allows commercial use "with some limitations", and its terms do not address server-side caching. Both are being confirmed with the provider before launch. Paid plans start at $59/month for 10,000 requests/day.
 
 ### 3.2 The live mining-claims check
 
@@ -318,7 +310,7 @@ Oregon Dept. of Forestry · Idaho Dept. of Lands · NM Office of the State Engin
 
 2. **OpenStreetMap-derived data is ODbL.** This bites in two places. The CARTO basemap: rendered tiles are a "Produced Work," so only the attribution is owed — and it is rendered. **Future OSM trail geometry: share-alike could encumber the routing database.** Counsel review is recorded as a hard gate before any such merge.
 
-3. **The Nominatim public instance is not licensed for this use pattern at scale.** See §3.1. Launch blocker.
+3. **Place search uses Geoapify's free plan.** Its commercial-use limits and its position on server-side caching are being confirmed. See §3.1.
 
 4. **Esri World Imagery.** The project's own assessment: *"Esri World Imagery's free tier does not cleanly license direct tile access outside Esri's own SDKs, which becomes a real problem the moment OreScout is public."* It is currently wired as the **automatic fallback whenever the Mapbox token is absent** — which means **a misconfigured production deploy would silently serve tiles under a licence the project has already judged inadequate for public use.** Mapbox is the intended default; switching is a one-line change. **This should be a deployment checklist item.**
 
@@ -376,7 +368,7 @@ The **six BLM and state ownership layers for Nevada, Arizona, Colorado, New Mexi
 | Risk | Mitigation |
 |---|---|
 | **PAD-US is the whole verdict engine** — one source, one cadence, one classifier. A bad release bump that is not reconciled produces a *confidently wrong* map | The unmapped-code gate fails loudly; rule and coordinate fixtures gate every build; the swap stays human-approved |
-| **Nominatim is the only geocoder**, and access is withdrawable without notice | Alternatives priced; the swap is a config change. **But it is not done** |
+| **One geocoding provider (Geoapify)**, on a free plan with soft daily limits | 24-hour cache and per-IP limit protect the quota; Nominatim stays as a code-level fallback; paid plans are priced |
 | **The map font host is a demo service with no SLA.** If it fails, every text label on the map disappears | Icons are unaffected — they are drawn locally |
 | **The street basemap uses a single CDN subdomain** with no round-robin | Load concentrates on one host |
 

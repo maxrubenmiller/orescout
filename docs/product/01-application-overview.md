@@ -163,7 +163,7 @@ flowchart LR
     end
 
     subgraph Live["Live external services"]
-        NOM["Nominatim<br/>geocoding"]
+        NOM["Geoapify<br/>geocoding"]
         MLRS["BLM MLRS<br/>mining claims"]
         BASE["Basemap tiles<br/>Mapbox / USGS / CARTO"]
     end
@@ -404,7 +404,7 @@ Several decisions exist because something failed in a way that mattered:
 | Frontend | React · Vite · TypeScript · MapLibre GL JS · TanStack Query · Zustand |
 | ETL | Bash · GDAL/ogr2ogr · jq · psql |
 | Basemaps | Mapbox Satellite (default) · USGS Topo · CARTO Voyager |
-| Geocoding | Nominatim (OpenStreetMap), proxied through our API |
+| Geocoding | Geoapify (OpenStreetMap data), proxied through our API |
 | Claims | BLM MLRS, live query + nightly bulk ingest |
 
 **Today:** Postgres and the tile server run in Docker; the API and web app run natively. **Nothing has been deployed** — everything runs on a local development machine.
@@ -438,7 +438,7 @@ Most of what that audit found has since been fixed. What remains open:
 | **Historic sites with no data signal** | A USFS-owned fee-managed historic site returns "open." Confirmed unfixable with current data; needs a dataset the product does not yet have |
 | **The strongest safety check is not automated** | The gate that tests the property the app actually promises — "does any known not-public ground return open?" — is a manual tool wired into nothing |
 | **Nothing is scheduled** | The nightly claims refresh is hardened but runs by hand. Scheduling is blocked on having a network-reachable database, which means deployment |
-| **The geocoder is a launch blocker** | The public OpenStreetMap geocoding instance's usage policy prohibits exactly what a public OreScout would do to it. Alternatives are priced; the swap is a configuration change because the geocoder is proxied |
+| **Place search runs on Geoapify's free plan** | The geocoder has been switched off the public OpenStreetMap instance, whose usage policy forbade this use. Geoapify's free-plan commercial limits and caching terms are still being confirmed |
 | **No CI, no deployment, no security review** | The test suite runs by hand. Nothing has ever been deployed |
 
 **The honest headline number:** across 113,037 sampled points on known not-public ground, **18 above the meaningful-parcel size floor still return "open" — 0.016%.** Product copy should say *"zero on the validation sets, with a measured residual of 18 in 113,037 sampled points"* rather than "zero false positives." Most of that residual is the cross-border issue above, not a flaw in the rules themselves.
@@ -449,7 +449,7 @@ Most of what that audit found has since been fixed. What remains open:
 
 1. Deploy to a hosted environment (this unblocks scheduling, CDN, and the whole class-1/class-2 refresh automation).
 2. Close the cross-border carve gap and unblock the parcel correction.
-3. Replace the geocoder.
+3. Confirm the geocoder's plan terms (Geoapify free plan vs paid).
 4. Wire the output-property safety gate and the fixture suite into continuous integration.
 5. User accounts, so pins belong to people.
 6. Terms of service, privacy policy, and a legal review of the product's disclaimers.

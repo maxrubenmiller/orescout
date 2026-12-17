@@ -11,7 +11,7 @@ development; the current overview is the [project README](../README.md).
 **Phase 1 backend skeleton is up and verified** (data-independent parts). Done:
 - Docker Postgres+PostGIS (+ pg_tileserv), schemas/role/meta/`supported_region` via `db/01_init.sql`.
 - **Half-1 rules-engine classifier** (`db/02_classifier.sql`) — **Tier-A fixtures 15/15 green**.
-- ASP.NET Core API (`src/OreScout.Api`): `health`, `meta`, `geocode` (live Nominatim proxy),
+- ASP.NET Core API (`src/OreScout.Api`): `health`, `meta`, `geocode` (live Geoapify proxy; Nominatim fallback in Development),
   `assessment` (Stage-0 gate + honest `dataGaps` until the ETL runs), `pins` CRUD + GPX export,
   `X-Api-Key` auth, CORS. EF Core migration created the `pins` table (geom column, GIST/GIN
   indexes, updated_at trigger). All endpoints smoke-tested end-to-end.
@@ -127,8 +127,10 @@ order and the production path are in the engineering plan (§6.8 / §6.11).
   A leftover `*_new` from a failed build is therefore never published. New layer → add it to the list.
   Check with `./scripts/test/tile_publication_check.sh`.
 - *Startup guards.* Outside `Development` the API will not start with the committed default API key,
-  a set-but-blank `ORESCOUT_API_KEY`, a missing/placeholder `ORESCOUT_GEOCODER_CONTACT` (the contact
-  Nominatim gets in the User-Agent), or `RateLimiting:Enabled=false`.
+  a set-but-blank `ORESCOUT_API_KEY`, a missing or set-but-blank `ORESCOUT_GEOAPIFY_API_KEY`, or
+  `RateLimiting:Enabled=false`. With `Geocoder:Provider=nominatim` it instead needs a real
+  `ORESCOUT_GEOCODER_CONTACT` (the contact Nominatim gets in the User-Agent). In Development a
+  missing Geoapify key falls back to Nominatim, with a warning at startup.
 - *Rate limits* (per client IP, per minute; `RateLimiting` in appsettings.json): assessment 60, pin
   writes 20, geocode 30, everything else 120. Over the limit → 429 `rate_limited`. The `http` launch
   profile raises them 10x for local scripts. Behind a reverse proxy, configure forwarded headers so the
