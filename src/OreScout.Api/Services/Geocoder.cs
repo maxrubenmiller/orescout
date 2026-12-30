@@ -12,8 +12,10 @@ public interface IGeocoder
 }
 
 /// <summary>
-/// Proxies Nominatim/OSM (docs/planning/PROJECT_PLAN.md §6.2). Keeps the geocoder choice internal and lets us
-/// swap providers later without touching clients. Sends a descriptive User-Agent and honors the
+/// Proxies Nominatim/OSM (docs/planning/PROJECT_PLAN.md §6.2). Since the switch to Geoapify this is
+/// the fallback provider (Geocoder:Provider = nominatim), used in Development when no Geoapify key
+/// is configured; public Nominatim's usage policy does not allow production type-ahead search.
+/// Keeps the geocoder choice internal and lets us swap providers without touching clients. Sends a descriptive User-Agent and honors the
 /// OSM usage policy two ways (§6.10): a 24h in-memory cache keyed on the normalized query (empty
 /// result lists are cached too — "no matches" is an answer), and a process-wide gate that spaces
 /// upstream calls ≥1s apart, so a burst of distinct queries serializes rather than hammering
@@ -105,7 +107,7 @@ public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfigurati
             }
 
             log.LogDebug("Geocode -> {Count} results", results.Count);
-            return new GeocodeResponse(results);
+            return new GeocodeResponse(results, "© OpenStreetMap contributors");
         }
         finally
         {
@@ -115,7 +117,7 @@ public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfigurati
     }
 
     /// <summary>Cache key: case- and whitespace-insensitive ("Tonopah  NV" == "tonopah nv").</summary>
-    private static string Normalize(string query) =>
+    internal static string Normalize(string query) =>
         string.Join(' ', query.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static bool TryGetDouble(JsonElement el, string prop, out double value)

@@ -23,6 +23,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         builder.UseEnvironment("Testing");
         builder.UseSetting("ApiKey", ApiKey);
         builder.UseSetting("Nominatim:ContactEmail", "tests@example.org");
+        builder.UseSetting("Geoapify:ApiKey", "test-geoapify-key");
         // Generous limits so a test class sharing this host never trips the limiter by accident;
         // RateLimitingTests exercises the limits with its own low settings.
         builder.UseSetting("RateLimiting:AssessmentPerMinute", "10000");

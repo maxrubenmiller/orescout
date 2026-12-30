@@ -135,6 +135,9 @@ export default function SearchBar() {
           {geoEnabled && geo.isFetching && items.length === 0 && <li className="geo-empty">Searching…</li>}
           {geoEnabled && geo.isError && <li className="geo-empty">Search failed — try again.</li>}
           {geoEnabled && geo.isFetched && !geo.isError && items.length === 0 && <li className="geo-empty">No places found.</li>}
+          {items.some((it) => it.kind === 'geo') && geo.data?.attribution && (
+            <li className="geo-attrib" role="presentation">{geo.data.attribution}</li>
+          )}
         </ul>
       )}
 

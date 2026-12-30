@@ -1,7 +1,7 @@
 // Single typed API client (docs/planning/PROJECT_PLAN.md §6.12). All requests go through here:
 // injects base URL + X-Api-Key, centralizes error handling against { error: { code, message } }.
 import type {
-  Assessment, CreatePinRequest, Entitlements, GeocodeResult, Meta, Pin, PinStatus,
+  Assessment, CreatePinRequest, Entitlements, GeocodeResponse, Meta, Pin, PinStatus,
 } from './types';
 
 // API runs on 5167 (not 5000 — macOS AirPlay Receiver squats 5000). See docs/planning/PROJECT_PLAN.md §6.8 / #34.
@@ -61,7 +61,7 @@ export const api = {
   },
 
   geocode: (q: string) =>
-    request<{ results: GeocodeResult[] }>(`/geocode?q=${encodeURIComponent(q)}`),
+    request<GeocodeResponse>(`/geocode?q=${encodeURIComponent(q)}`),
 
   meta: () => request<Meta>('/meta'),
 

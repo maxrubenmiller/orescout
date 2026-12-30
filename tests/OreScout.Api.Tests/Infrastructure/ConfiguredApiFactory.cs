@@ -21,6 +21,7 @@ public sealed class ConfiguredApiFactory(string environment, IReadOnlyDictionary
         builder.UseEnvironment(environment);
         builder.UseSetting("ApiKey", ApiFactory.ApiKey);
         builder.UseSetting("Nominatim:ContactEmail", "tests@example.org");
+        builder.UseSetting("Geoapify:ApiKey", "test-geoapify-key");
         builder.UseSetting("ConnectionStrings:Postgres",
             "Host=127.0.0.1;Port=1;Database=none;Username=none;Password=none;Timeout=2");
         foreach (var (k, v) in settings)

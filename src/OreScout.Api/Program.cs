@@ -12,9 +12,10 @@ var connString = builder.Configuration.GetConnectionString("Postgres")
     ?? throw new InvalidOperationException("ConnectionStrings:Postgres is not configured.");
 
 // Fail-loud guards: outside Development the API refuses to start with the
-// committed default key, a set-but-blank ORESCOUT_API_KEY, or the placeholder geocoder contact.
+// committed default key, a set-but-blank ORESCOUT_API_KEY, a missing Geoapify key, or (when the
+// Nominatim provider is chosen) the placeholder geocoder contact.
 var apiKey = StartupSettings.ResolveApiKey(builder.Configuration, builder.Environment);
-var geocoderContact = StartupSettings.ResolveGeocoderContact(builder.Configuration, builder.Environment);
+var geocoder = StartupSettings.ResolveGeocoder(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(new ApiKeySetting(apiKey));
 
 // Request body cap: the largest legitimate body is a pin (200-char title +
@@ -58,15 +59,29 @@ builder.Services.AddProblemDetails();
 builder.Services.AddHttpClient<IClaimsService, MlrsClaimsService>(http =>
     http.DefaultRequestHeaders.UserAgent.ParseAdd("OreScout/0.1"));
 
-// Typed HttpClient for the Nominatim proxy — single egress point, descriptive UA (§6.2).
-builder.Services.AddHttpClient<IGeocoder, NominatimGeocoder>((sp, http) =>
+// Place search: one typed HttpClient for whichever provider startup chose — single egress point.
+if (geocoder.Provider == StartupSettings.ProviderGeoapify)
 {
-    var cfg = sp.GetRequiredService<IConfiguration>();
-    http.BaseAddress = new Uri(cfg["Nominatim:BaseUrl"] ?? "https://nominatim.openstreetmap.org");
-    // OSM usage policy wants a contact in the UA; the address comes from config/env, never source.
-    http.DefaultRequestHeaders.UserAgent.ParseAdd(StartupSettings.BuildNominatimUserAgent(geocoderContact));
-    http.Timeout = TimeSpan.FromSeconds(10);
-});
+    builder.Services.AddSingleton(new GeoapifyKey(geocoder.GeoapifyKey!));
+    builder.Services.AddHttpClient<IGeocoder, GeoapifyGeocoder>((sp, http) =>
+    {
+        var cfg = sp.GetRequiredService<IConfiguration>();
+        http.BaseAddress = new Uri(cfg["Geoapify:BaseUrl"] ?? "https://api.geoapify.com");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("OreScout/0.1");
+        http.Timeout = TimeSpan.FromSeconds(10);
+    });
+}
+else
+{
+    builder.Services.AddHttpClient<IGeocoder, NominatimGeocoder>((sp, http) =>
+    {
+        var cfg = sp.GetRequiredService<IConfiguration>();
+        http.BaseAddress = new Uri(cfg["Nominatim:BaseUrl"] ?? "https://nominatim.openstreetmap.org");
+        // OSM usage policy wants a contact in the UA; the address comes from config/env, never source.
+        http.DefaultRequestHeaders.UserAgent.ParseAdd(StartupSettings.BuildNominatimUserAgent(geocoder.Contact!));
+        http.Timeout = TimeSpan.FromSeconds(10);
+    });
+}
 builder.Services.AddHttpClient(); // default client (tileserv health probe)
 
 // CORS — explicit allow-list, never wildcard (§6.2).
@@ -75,6 +90,12 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     p.WithOrigins(origins).AllowAnyHeader().AllowAnyMethod()));
 
 var app = builder.Build();
+
+if (geocoder.FellBack)
+    app.Logger.LogWarning("No Geoapify key configured; place search is using Nominatim (Development only). " +
+        "Set {EnvVar} to use Geoapify.", StartupSettings.GeoapifyKeyEnvVar);
+else
+    app.Logger.LogInformation("Place search provider: {Provider}", geocoder.Provider);
 
 // ---- Pipeline --------------------------------------------------------------
 if (app.Environment.IsDevelopment())

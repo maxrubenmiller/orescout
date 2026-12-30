@@ -88,7 +88,9 @@ public record PinResponse(
 
 // ---- Geocode / Meta / Health ----------------------------------------------
 public record GeocodeResult(string Label, double Lat, double Lng, string? Type);
-public record GeocodeResponse(List<GeocodeResult> Results);
+/// <summary>Place results plus the credit line the provider requires next to them (shown under
+/// the search dropdown). Null when no attribution applies.</summary>
+public record GeocodeResponse(List<GeocodeResult> Results, string? Attribution = null);
 
 /// <summary>
 /// RegionGateActive (review finding PP-15): false when public.supported_region is empty, which
