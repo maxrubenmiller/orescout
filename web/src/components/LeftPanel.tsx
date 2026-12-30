@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useUI, type Basemap } from '../store';
+import { useUI, type Basemap, type ExpandKey } from '../store';
 import { usePins, useDeletePin, useMeta, useIsEntitled } from '../hooks';
 import { FEATURES } from '../features';
 import { api } from '../api';
@@ -30,38 +30,43 @@ function Layers() {
   // Paywall seam (§6.14): data overlays are gateable capabilities. Fail-open today (everything
   // granted) — a locked layer disables its toggle and shows an upgrade chip, no behavior change now.
   const isEntitled = useIsEntitled();
+  const expanded = useUI((s) => s.expanded);
 
   return (
     <div className="layers">
-      <section>
-        <h4>Legality overlay</h4>
+      <Section k="legality" title="Legality overlay">
         <label className="chk"><input type="checkbox" checked={layers.prohibited} onChange={() => toggle('prohibited')} /> <span className="sw sw-red" /> Prohibited (red)</label>
         <p className="hint">Closed to prospecting and mineral collection — protected or restricted land such as Wilderness, national parks and monuments, wildlife refuges, and tribal land.</p>
         <label className="chk"><input type="checkbox" checked={layers.ambiguous} onChange={() => toggle('ambiguous')} /> <span className="sw sw-hatch" /> Ambiguous (grey)</label>
         <p className="hint">We can't confirm whether prospecting or mineral collection is allowed in these areas — verify the specific rules yourself before collecting.</p>
         <label className="chk"><input type="checkbox" checked={layers.open} onChange={() => toggle('open')} /> <span className="sw sw-open" /> Confirmed open (green)</label>
         <p className="hint">Public land affirmatively confirmed open to casual hand-tool collecting. This shading is conservative — an area without it isn't necessarily closed, just not <strong>confirmed</strong> open.</p>
-      </section>
-      <section>
-        <h4>Data layers</h4>
+      </Section>
+      <Section k="dataLayers" title="Data layers">
         <label className={isEntitled(FEATURES.layerClaims) ? 'chk' : 'chk locked'}>
           <input type="checkbox" checked={layers.claims} disabled={!isEntitled(FEATURES.layerClaims)} onChange={() => toggle('claims')} /> <span className="sw sw-claims" /> Active mining claims
           {!isEntitled(FEATURES.layerClaims) && <span className="lock-chip">🔒 Upgrade</span>}
         </label>
         <p className="hint">Orange = recorded BLM claims (zoom to ~9+ to see them). Also listed per-location when you click the map.</p>
-        <label className={isEntitled(FEATURES.layerWaterways) ? 'chk' : 'chk locked'}>
-          <input type="checkbox" checked={layers.waterways} disabled={!isEntitled(FEATURES.layerWaterways)} onChange={() => toggle('waterways')} /> <span className="sw sw-water" /> Waterways
-          {!isEntitled(FEATURES.layerWaterways) && <span className="lock-chip">🔒 Upgrade</span>}
-        </label>
-        {layers.waterways && (
-          <div className="sub-toggles">
-            <label className="chk sub">
-              <input type="checkbox" checked={layers.waterwaysPerennial} onChange={() => toggle('waterwaysPerennial')} /> <span className="sw sw-water" /> Perennial
-            </label>
-            <label className="chk sub">
-              <input type="checkbox" checked={layers.waterwaysIntermittent} onChange={() => toggle('waterwaysIntermittent')} /> <span className="sw sw-water-dash" /> Intermittent
-            </label>
-          </div>
+        <ExpandableRow k="waterways" label="Waterways">
+          <label className={isEntitled(FEATURES.layerWaterways) ? 'chk' : 'chk locked'}>
+            <input type="checkbox" checked={layers.waterways} disabled={!isEntitled(FEATURES.layerWaterways)} onChange={() => toggle('waterways')} /> <span className="sw sw-water" /> Waterways
+            {!isEntitled(FEATURES.layerWaterways) && <span className="lock-chip">🔒 Upgrade</span>}
+          </label>
+        </ExpandableRow>
+        {expanded.waterways && (
+          <SubToggles id="sub-waterways" parentOn={layers.waterways && isEntitled(FEATURES.layerWaterways)}>
+            {(off) => (
+              <>
+                <label className={off ? 'chk sub disabled' : 'chk sub'}>
+                  <input type="checkbox" checked={layers.waterwaysPerennial} disabled={off} onChange={() => toggle('waterwaysPerennial')} /> <span className="sw sw-water" /> Perennial
+                </label>
+                <label className={off ? 'chk sub disabled' : 'chk sub'}>
+                  <input type="checkbox" checked={layers.waterwaysIntermittent} disabled={off} onChange={() => toggle('waterwaysIntermittent')} /> <span className="sw sw-water-dash" /> Intermittent
+                </label>
+              </>
+            )}
+          </SubToggles>
         )}
         <p className="hint">Blue = streams &amp; rivers (USGS NHDPlus HR; zoom ~10+). Solid = perennial, dashed = intermittent; chevrons show flow direction (zoom ~12+). Reference only — does not affect the legality verdict.</p>
         <label className={isEntitled(FEATURES.layerMrds) ? 'chk' : 'chk locked'}>
@@ -69,22 +74,28 @@ function Layers() {
           {!isEntitled(FEATURES.layerMrds) && <span className="lock-chip">🔒 Upgrade</span>}
         </label>
         <p className="hint">Gold dots = historic gold sites (USGS MRDS; brighter = past producers). Zoom to ~8+ and click a dot for details. A pre-2011 record — historical, not current — and reference only: it does not affect the legality verdict.</p>
-        <label className={isEntitled(FEATURES.layerAccess) ? 'chk' : 'chk locked'}>
-          <input type="checkbox" checked={layers.access} disabled={!isEntitled(FEATURES.layerAccess)} onChange={() => toggle('access')} /> <span className="sw sw-access" /> Access &amp; trails
-          {!isEntitled(FEATURES.layerAccess) && <span className="lock-chip">🔒 Upgrade</span>}
-        </label>
-        {layers.access && (
-          <div className="sub-toggles">
-            <label className="chk sub">
-              <input type="checkbox" checked={layers.accessDrive} onChange={() => toggle('accessDrive')} /> <span className="sw sw-access-drive" /> Drive
-            </label>
-            <label className="chk sub">
-              <input type="checkbox" checked={layers.accessOffRoad} onChange={() => toggle('accessOffRoad')} /> <span className="sw sw-access-offroad" /> Off-road
-            </label>
-            <label className="chk sub">
-              <input type="checkbox" checked={layers.accessHikeIn} onChange={() => toggle('accessHikeIn')} /> <span className="sw sw-access-hikein" /> Hike-in
-            </label>
-          </div>
+        <ExpandableRow k="access" label="Access & trails">
+          <label className={isEntitled(FEATURES.layerAccess) ? 'chk' : 'chk locked'}>
+            <input type="checkbox" checked={layers.access} disabled={!isEntitled(FEATURES.layerAccess)} onChange={() => toggle('access')} /> <span className="sw sw-access" /> Access &amp; trails
+            {!isEntitled(FEATURES.layerAccess) && <span className="lock-chip">🔒 Upgrade</span>}
+          </label>
+        </ExpandableRow>
+        {expanded.access && (
+          <SubToggles id="sub-access" parentOn={layers.access && isEntitled(FEATURES.layerAccess)}>
+            {(off) => (
+              <>
+                <label className={off ? 'chk sub disabled' : 'chk sub'}>
+                  <input type="checkbox" checked={layers.accessDrive} disabled={off} onChange={() => toggle('accessDrive')} /> <span className="sw sw-access-drive" /> Drive
+                </label>
+                <label className={off ? 'chk sub disabled' : 'chk sub'}>
+                  <input type="checkbox" checked={layers.accessOffRoad} disabled={off} onChange={() => toggle('accessOffRoad')} /> <span className="sw sw-access-offroad" /> Off-road
+                </label>
+                <label className={off ? 'chk sub disabled' : 'chk sub'}>
+                  <input type="checkbox" checked={layers.accessHikeIn} disabled={off} onChange={() => toggle('accessHikeIn')} /> <span className="sw sw-access-hikein" /> Hike-in
+                </label>
+              </>
+            )}
+          </SubToggles>
         )}
         <p className="hint">Roads &amp; trails colored by travel mode (USFS MVUM/NFS trails + BLM GTLF). Solid pink = passenger-vehicle roads, dashed = high-clearance/OHV, teal = non-motorized. Trails from zoom ~9, roads ~10; click a line for details. Seasonal dates are advisory — confirm against the official MVUM before you go. Reference only — does not affect the legality verdict.</p>
         <label className={isEntitled(FEATURES.layerProspectivity) ? 'chk' : 'chk locked'}>
@@ -97,7 +108,7 @@ function Layers() {
           ◆ Moderate potential
         </p>
         <p className="hint">Computed from USGS stream-sediment geochemistry + historic producers — where it&apos;s worth checking, not &quot;gold here&quot;. Zoom to ~7+ (High) / ~10+ (Moderate) and click a marker for details. Reference only — it does not affect the legality verdict.</p>
-      </section>
+      </Section>
       <section>
         <h4>Base map</h4>
         {(['satellite', 'topo', 'street'] as Basemap[]).map((b) => (
@@ -109,6 +120,60 @@ function Layers() {
       <DataVintage />
     </div>
   );
+}
+
+/** Right-pointing chevron that turns to point down when its part is expanded. */
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={open ? 'chev open' : 'chev'} width="16" height="16" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+    >
+      <path d="M9 6l6 6l-6 6" />
+    </svg>
+  );
+}
+
+/** A Layers-tab section whose heading collapses and expands its contents. */
+function Section({ k, title, children }: { k: ExpandKey; title: string; children: React.ReactNode }) {
+  const open = useUI((s) => s.expanded[k]);
+  const toggle = useUI((s) => s.toggleExpanded);
+  const bodyId = `sec-${k}`;
+  return (
+    <section>
+      <h4>
+        <button type="button" className="sec-head" aria-expanded={open} aria-controls={bodyId} onClick={() => toggle(k)}>
+          <span>{title}</span>
+          <Chevron open={open} />
+        </button>
+      </h4>
+      {open && <div id={bodyId}>{children}</div>}
+    </section>
+  );
+}
+
+/** A layer row with a chevron on the right that shows or hides the layer's sub-options. The
+ *  chevron is separate from the checkbox, so options can be viewed without turning the layer on. */
+function ExpandableRow({ k, label, children }: { k: ExpandKey; label: string; children: React.ReactNode }) {
+  const open = useUI((s) => s.expanded[k]);
+  const toggle = useUI((s) => s.toggleExpanded);
+  return (
+    <div className="chk-row">
+      {children}
+      <button
+        type="button" className="expand-btn" aria-expanded={open} aria-controls={`sub-${k}`}
+        aria-label={`${open ? 'Hide' : 'Show'} ${label} options`} onClick={() => toggle(k)}
+      >
+        <Chevron open={open} />
+      </button>
+    </div>
+  );
+}
+
+/** Sub-options under a layer. They stay visible but greyed out while the layer itself is off,
+ *  since they only filter what the layer draws. */
+function SubToggles({ id, parentOn, children }: { id: string; parentOn: boolean; children: (off: boolean) => React.ReactNode }) {
+  return <div className="sub-toggles" id={id}>{children(!parentOn)}</div>;
 }
 
 // Data vintage (IMP-10): surface how old the overlays are next to their toggles. Claims are

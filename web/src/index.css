@@ -148,6 +148,23 @@ a { color: #2563eb; }
 /* ---- Layers ---- */
 .layers section { margin-bottom: 18px; }
 .layers h4 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; color: var(--muted); }
+/* Collapsible section heading: the whole heading row is the button, chevron on the right. */
+.sec-head {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 2px 0; border: 0; background: none; cursor: pointer;
+  font: inherit; text-transform: inherit; color: inherit; text-align: left;
+}
+.sec-head:hover { color: var(--text, #222); }
+/* Layer row with sub-options: the checkbox label grows, the expand chevron sits at the far right. */
+.chk-row { display: flex; align-items: center; }
+.chk-row > .chk { flex: 1; }
+.expand-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px;
+  border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer;
+}
+.expand-btn:hover { background: rgba(0,0,0,0.06); color: var(--text, #222); }
+.chev { transition: transform 0.15s ease; }
+.chev.open { transform: rotate(90deg); }
 .chk { display: flex; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
 .chk.disabled { color: var(--muted); }
 .sub-toggles { margin: 0 0 2px 20px; padding-left: 8px; border-left: 2px solid rgba(0,0,0,0.1); }
