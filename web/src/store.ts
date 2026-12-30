@@ -39,6 +39,10 @@ interface UIState {
   leftTab: LeftTab;
   toggleLeftPanel: () => void;
   setLeftTab: (t: LeftTab) => void;
+  // Which collapsible parts of the Layers tab are expanded. Kept here (not in component state) so
+  // the choice survives switching to My Pins and back, or closing and reopening the panel.
+  expanded: Record<ExpandKey, boolean>;
+  toggleExpanded: (k: ExpandKey) => void;
 
   // Map config
   basemap: Basemap;
@@ -54,6 +58,9 @@ interface UIState {
   flyTarget: FlyTarget | null;
   flyTo: (lat: number, lng: number, zoom?: number) => void;
 }
+
+/** Collapsible parts of the Layers tab: two sections and two layers with sub-options. */
+export type ExpandKey = 'legality' | 'dataLayers' | 'waterways' | 'access';
 
 export const useUI = create<UIState>((set) => ({
   selectedPoint: null,
@@ -71,6 +78,8 @@ export const useUI = create<UIState>((set) => ({
   leftTab: 'layers',
   toggleLeftPanel: () => set((s) => ({ leftPanelOpen: !s.leftPanelOpen })),
   setLeftTab: (t) => set({ leftTab: t, leftPanelOpen: true }),
+  expanded: { legality: true, dataLayers: true, waterways: false, access: false },
+  toggleExpanded: (k) => set((s) => ({ expanded: { ...s.expanded, [k]: !s.expanded[k] } })),
 
   basemap: 'satellite',
   setBasemap: (b) => set({ basemap: b }),
