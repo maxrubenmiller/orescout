@@ -1,7 +1,7 @@
 import type { StyleSpecification, FilterSpecification } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import { tileBaseUrl, mapboxToken } from '../api';
-import { ALLOW_KEYLESS_IMAGERY, ESRI_API_KEY, GLYPHS_URL } from '../config';
+import { ALLOW_KEYLESS_IMAGERY, ESRI_API_KEY } from '../config';
 import type { Basemap } from '../store';
 
 // The MapLibre map is created once on mount; Fast Refresh won't recreate it, so edits to the
@@ -128,8 +128,7 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
   const bm = basemapTiles(basemap);
   return {
     version: 8,
-    // Self-hosted in the public build (deploy/vm/caddy fetches the glyph ranges at image build).
-    glyphs: GLYPHS_URL,
+    glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
     sources: {
       basemap: { type: 'raster', tiles: bm.tiles, tileSize: 256, attribution: bm.attribution },
       states: { type: 'geojson', data: '/assets/us-states.geojson' },

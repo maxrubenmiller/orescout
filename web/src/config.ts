@@ -27,9 +27,5 @@ export const ESRI_API_KEY = (import.meta.env.VITE_ESRI_API_KEY ?? '').trim();
  */
 export const ALLOW_KEYLESS_IMAGERY = flag(import.meta.env.VITE_ALLOW_KEYLESS_IMAGERY, true);
 
-/** Glyph (map label font) URL template. The public build serves them from its own origin. */
-export const GLYPHS_URL = (import.meta.env.VITE_GLYPHS_URL ?? '').trim()
-  || 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf';
-
 /** Source repository linked from the About panel. */
 export const REPO_URL = 'https://github.com/maxrubenmiller/orescout';
