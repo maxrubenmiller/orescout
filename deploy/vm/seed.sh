@@ -113,7 +113,8 @@ fail=0
 while IFS=$'\t' read -r table want; do
   got=$(q "SELECT count(*) FROM $table")
   if [ "$got" = "$want" ]; then echo "  ✓ $table: $got rows"; else echo "  ✗ $table: $got rows, manifest says $want"; fail=1; fi
-done < <(python3 -c "import json; [print(f'{k}\t{v}') for k,v in json.load(open('$M'))['tables'].items()]")
+# public.meta gains exactly one row here (release_id, stamped in step 5) unless the export had it.
+done < <(python3 -c "import json; m=json.load(open('$M')); t=m['tables']; t['public.meta'] += 0 if 'release_id' in m['meta'] else 1; [print(f'{k}\t{v}') for k,v in t.items()]")
 nogist=$(q "SELECT string_agg(t.tablename, ' ') FROM pg_tables t WHERE t.schemaname='tiles'
             AND NOT EXISTS (SELECT 1 FROM pg_indexes i WHERE i.schemaname='tiles' AND i.tablename=t.tablename
                             AND i.indexdef ILIKE '%USING gist%')")
