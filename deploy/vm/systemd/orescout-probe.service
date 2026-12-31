@@ -1,0 +1,9 @@
+[Unit]
+Description=OreScout internal health probe (health JSON, known tile, disk) with Healthchecks.io ping
+After=docker.service
+
+[Service]
+Type=oneshot
+User=orescout
+WorkingDirectory=/opt/orescout/deploy/vm
+ExecStart=/opt/orescout/deploy/vm/probe.sh
