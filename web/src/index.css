@@ -257,7 +257,8 @@ a { color: #2563eb; }
   position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 100;
   display: flex; align-items: center; justify-content: center; padding: 16px;
 }
-.modal { background: #fff; border-radius: 12px; max-width: 520px; padding: 24px;
+/* color: set explicitly; the About modal is rendered inside the dark topbar (white text). */
+.modal { background: #fff; color: var(--text); border-radius: 12px; max-width: 520px; padding: 24px;
   /* Phones: the acknowledgement's Continue button must stay reachable on short screens. */
   max-height: calc(100dvh - 32px); overflow-y: auto; }
 .modal h3 { font-size: 15px; margin: 16px 0 4px; }

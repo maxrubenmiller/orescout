@@ -169,7 +169,8 @@ cmd_check() {
   COMPOSE_FILE="$COMPOSE_FILE:$ov" dc up -d api >/dev/null 2>&1
   wait_gateway
   local body; body=$(mktemp)
-  c=$(curl -q -s -o "$body" -w '%{http_code}' "$BASE/api/v1/assessment?lat=40.81&lng=-115.76")
+  # 4-decimal coordinates: the API may log a ~1 km area (2 decimals), never the exact point.
+  c=$(curl -q -s -o "$body" -w '%{http_code}' "$BASE/api/v1/assessment?lat=40.8123&lng=-115.7634")
   t=$(python3 -c '
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -182,6 +183,9 @@ if not any("claims data temporarily unavailable" in g.lower() for g in d.get("da
 print("; ".join(problems) or "ok " + ",".join(sorted(statuses)))' "$body" 2>&1)
   [ "$c" = 200 ] && [ "${t%% *}" = "ok" ] && ok "BLM down → 200, verdict ${t#ok }, claims not checked, data gap shown" || bad "BLM down: HTTP $c, $t"
   rm -f "$body"
+  # Keep this container's logs (the failure path) for the scan below: restoring recreates it.
+  local blmlog; blmlog=$(mktemp); dc logs --no-color api > "$blmlog" 2>&1
+  grep -q "MLRS claim check failed" "$blmlog" && ok "BLM failure was logged (and is scanned below)" || bad "no MLRS failure line in the BLM-down logs"
   dc up -d api >/dev/null 2>&1; rm -f "$ov"
   wait_gateway
 
@@ -198,7 +202,8 @@ print("; ".join(problems) or "ok " + ",".join(sorted(statuses)))' "$body" 2>&1)
 
   # Covers this whole run, upstream failures included (search terms, the coordinates used above).
   echo; echo "== Logs carry no secrets, search terms or precise coordinates =="
-  t=$(dc logs --no-color api caddy pg_tileserv 2>&1 | grep -E -i "$ORESCOUT_API_KEY|rehearsal-invalid-key|apiKey=|Moab|Elko|40\.81|115\.76|109\.55|38\.57" | head -3 || true)
+  t=$( { cat "$blmlog"; dc logs --no-color api caddy pg_tileserv 2>&1; } | grep -E -i "$ORESCOUT_API_KEY|rehearsal-invalid-key|apiKey=|Moab|Elko|40\.8123|115\.7634|109\.55|38\.57" | head -3 || true)
+  rm -f "$blmlog"
   [ -z "$t" ] && ok "no API key, search text or exact coordinates in container logs" || bad "found in logs: $t"
 
   echo; echo "== Manual (browser) =="
