@@ -75,7 +75,9 @@ export const useUI = create<UIState>((set) => ({
   viewPin: (id, p) => set({ selectedPoint: p, viewedPinId: id, panelOpen: true, marker: null }),
   closePanel: () => set({ panelOpen: false, selectedPoint: null, viewedPinId: null, marker: null }),
 
-  leftPanelOpen: true,
+  // Phones (the 768px breakpoint in index.css, where the panel covers most of the map): start with
+  // the map visible; the toggle opens the panel.
+  leftPanelOpen: typeof window === 'undefined' || !window.matchMedia('(max-width: 768px)').matches,
   leftTab: 'layers',
   toggleLeftPanel: () => set((s) => ({ leftPanelOpen: !s.leftPanelOpen })),
   setLeftTab: (t) => set({ leftTab: t, leftPanelOpen: true }),
