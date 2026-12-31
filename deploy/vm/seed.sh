@@ -53,7 +53,14 @@ echo "  ✓ checksum and release id match"
 # ---- 2. fresh target only ------------------------------------------------------------------------
 step "2. target must be freshly initialised"
 dc ps --status running postgres </dev/null | grep -q postgres || die "postgres is not running (docker compose up -d postgres first)"
-for i in $(seq 1 60); do q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+# First boot: the entrypoint runs db/*.sql on a socket-only server, so a socket connection succeeds
+# mid-init. Postgres listens on TCP only once init has finished, so wait for that (as CI does).
+ready=0
+for i in $(seq 1 150); do
+  if dc exec -T postgres pg_isready -h 127.0.0.1 -U postgres -d miningapp </dev/null >/dev/null 2>&1; then ready=1; break; fi
+  sleep 2
+done
+[ "$ready" = 1 ] || die "postgres did not finish initialising within 5 minutes (dc logs postgres)"
 existing=$(q "SELECT count(*) FROM pg_tables WHERE schemaname='tiles'")
 [ "$existing" = "0" ] || die "tiles already has $existing table(s). Never reseed a live volume: seed a NEW volume."
 [ "$(q "SELECT to_regprocedure('orescout_rank(text)') IS NOT NULL")" = "t" ] \
