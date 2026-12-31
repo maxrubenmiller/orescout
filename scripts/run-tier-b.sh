@@ -8,11 +8,14 @@
 #
 # Requires: the API up (default :5167) and `docker compose up -d` (postgres).
 # Usage:  ./scripts/run-tier-b.sh [api_base_url]
+#   env PSQL  psql command for the target DB (default: this repo's dev compose stack). deploy/vm's
+#             verify_release.sh sets it so the tile side is read from the stack under test.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 API="${1:-http://localhost:5167/api/v1}"
 KEY="${ORESCOUT_API_KEY:-dev-local-key-change-me}"
 FIX="db/fixtures/verdicts.json"
+PSQL="${PSQL:-docker compose exec -T postgres psql -U postgres -d miningapp}"
 
 [ -f "$FIX" ] || { echo "missing $FIX"; exit 2; }
 
@@ -21,7 +24,7 @@ VALUES=$(python3 -c '
 import json
 fx=json.load(open("'"$FIX"'"))["fixtures"]
 print(",".join("(%d,%s,%s)" % (i, f["lat"], f["lng"]) for i, f in enumerate(fx)))')
-TILE=$(docker compose exec -T postgres psql -U postgres -d miningapp -At -F$'\t' -c "
+TILE=$($PSQL -At -F$'\t' -c "
 SELECT v.idx, COALESCE((
   SELECT verdict FROM tiles.legality_polygons l
   -- ST_Covers, not ST_Contains (review finding PP-22): the engine uses ST_Covers deliberately so
@@ -39,7 +42,7 @@ while IFS=$'\t' read -r idx verd; do [ -n "$idx" ] && TILEMAP[$idx]="$verd"; don
 # 2) Hit /assessment for each point and assert.
 pass=0; fail=0; i=0; fails=()
 while IFS=$'\t' read -r name lat lng expect amb tilebase; do
-  resp=$(curl -s --max-time 15 -H "X-Api-Key: $KEY" "$API/assessment?lat=$lat&lng=$lng")
+  resp=$(curl -q -s --max-time 15 -H "X-Api-Key: $KEY" "$API/assessment?lat=$lat&lng=$lng")
   parsed=$(printf '%s' "$resp" | python3 -c 'import sys,json
 try:
   d=json.load(sys.stdin); r=next((x for x in d.get("rules") or [] if x.get("regime")=="locatable"), {}); print((r.get("collectingStatus") or "")+"|"+(r.get("ambiguityType") or ""))

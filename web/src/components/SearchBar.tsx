@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '../store';
 import { usePins, useGeocode } from '../hooks';
+import { ApiError } from '../api';
 import { parseCoordinates } from '../coords';
 
 /** Returns `value` after it has stopped changing for `ms` (debounce). */
@@ -133,7 +134,13 @@ export default function SearchBar() {
             </li>
           ))}
           {geoEnabled && geo.isFetching && items.length === 0 && <li className="geo-empty">Searching…</li>}
-          {geoEnabled && geo.isError && <li className="geo-empty">Search failed — try again.</li>}
+          {geoEnabled && geo.isError && (
+            <li className="geo-empty">
+              {geo.error instanceof ApiError && geo.error.code === 'geocode_budget_exhausted'
+                ? geo.error.message
+                : 'Search failed — try again.'}
+            </li>
+          )}
           {geoEnabled && geo.isFetched && !geo.isError && items.length === 0 && <li className="geo-empty">No places found.</li>}
           {items.some((it) => it.kind === 'geo') && geo.data?.attribution && (
             <li className="geo-attrib" role="presentation">{geo.data.attribution}</li>

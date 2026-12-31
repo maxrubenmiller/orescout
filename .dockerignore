@@ -1,0 +1,16 @@
+# Build context for deploy/vm images: send only what the builds need. Never secrets, data or dumps.
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/bin
+**/obj
+web/dist
+.git
+.claude
+backups
+data
+**/*.dump
+**/*.sql.gz
+docs
+etl/out

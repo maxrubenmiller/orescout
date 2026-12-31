@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { LatLng } from './types';
+import { SATELLITE_AVAILABLE } from './map/style';
 
 export type Basemap = 'satellite' | 'topo' | 'street';
 export type LeftTab = 'layers' | 'pins';
@@ -74,14 +75,18 @@ export const useUI = create<UIState>((set) => ({
   viewPin: (id, p) => set({ selectedPoint: p, viewedPinId: id, panelOpen: true, marker: null }),
   closePanel: () => set({ panelOpen: false, selectedPoint: null, viewedPinId: null, marker: null }),
 
-  leftPanelOpen: true,
+  // Phones (the 768px breakpoint in index.css, where the panel covers most of the map): start with
+  // the map visible; the toggle opens the panel.
+  leftPanelOpen: typeof window === 'undefined' || !window.matchMedia('(max-width: 768px)').matches,
   leftTab: 'layers',
   toggleLeftPanel: () => set((s) => ({ leftPanelOpen: !s.leftPanelOpen })),
   setLeftTab: (t) => set({ leftTab: t, leftPanelOpen: true }),
   expanded: { legality: true, dataLayers: true, waterways: false, access: false },
   toggleExpanded: (k) => set((s) => ({ expanded: { ...s.expanded, [k]: !s.expanded[k] } })),
 
-  basemap: 'satellite',
+  // Satellite when a licensed imagery source is configured (or keyless imagery is allowed, in
+  // local development); otherwise topo.
+  basemap: SATELLITE_AVAILABLE ? 'satellite' : 'topo',
   setBasemap: (b) => set({ basemap: b }),
   layers: { prohibited: true, ambiguous: true, open: false, claims: false, waterways: false, waterwaysPerennial: true, waterwaysIntermittent: true, mrds: false, prospectivity: false, access: false, accessDrive: true, accessOffRoad: true, accessHikeIn: true },
   toggleLayer: (k) => set((s) => ({ layers: { ...s.layers, [k]: !s.layers[k] } })),

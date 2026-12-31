@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useUI } from '../store';
 import { usePins, useActiveAssessment, useMeta } from '../hooks';
+import { claimsOverlayAllowed } from '../claimsSnapshot';
 import {
   basemapTiles, buildStyle, emptyFC, makeChevron, makeHatch, outOfScopeMaskFilter, pointFC,
   ACCESS_LAYER_IDS, ALL_ACCESS_LAYER_IDS, PROSPECTIVITY_IMAGES, PROSPECTIVITY_LAYER_IDS,
@@ -29,6 +30,8 @@ export default function MapView() {
   // the API's /meta, never hardcoded in the frontend). The map is created once, so we (re)apply the
   // mask filter whenever /meta resolves or changes.
   const { data: meta } = useMeta();
+  // Snapshot mode: no overlay without a known snapshot date (claimsSnapshot.ts).
+  const claimsAllowed = claimsOverlayAllowed(meta);
   const supportedStates = meta?.supportedStates;
   // Same resolver the panel uses (React Query dedupes by key) — drives the pin's verdict
   // color. For a viewed saved pin this is the SNAPSHOT verdict, not a fresh live one.
@@ -170,7 +173,7 @@ export default function MapView() {
         v(`legality-ambiguous-base${sfx}`, layers.ambiguous);
         v(`legality-ambiguous${sfx}`, layers.ambiguous);
       }
-      v('mining-claims', layers.claims);
+      v('mining-claims', layers.claims && claimsAllowed);
       // Waterways: master toggle gates the layer; each flow-class sub-toggle gates its line + arrows.
       v('waterways-perennial', layers.waterways && layers.waterwaysPerennial);
       v('waterways-perennial-arrows', layers.waterways && layers.waterwaysPerennial);
@@ -186,7 +189,7 @@ export default function MapView() {
       for (const id of ACCESS_LAYER_IDS.hikeIn) v(id, layers.access && layers.accessHikeIn);
     };
     if (loadedRef.current) apply(); else map.once('load', apply);
-  }, [layers]);
+  }, [layers, claimsAllowed]);
 
   // Basemap switch.
   useEffect(() => {

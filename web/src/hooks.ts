@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PINS_ENABLED } from './config';
 import { api } from './api';
 import type { Assessment, CreatePinRequest, LatLng, PinStatus } from './types';
 import { verdictChanged } from './ruleSets';
@@ -61,7 +62,8 @@ export function useActiveAssessment(point: LatLng | null, viewedPinId: string | 
 }
 
 export function usePins() {
-  return useQuery({ queryKey: ['pins'], queryFn: api.listPins });
+  // Public demo builds have pins off: never request /pins (callers treat undefined as no pins).
+  return useQuery({ queryKey: ['pins'], queryFn: api.listPins, enabled: PINS_ENABLED });
 }
 
 export function useMeta() {

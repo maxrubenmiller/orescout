@@ -23,7 +23,7 @@ namespace OreScout.Api.Services;
 /// HttpClient logging redacts query strings by default, and that default must stay on.
 /// </summary>
 public class GeoapifyGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg,
-    GeoapifyKey key, ILogger<GeoapifyGeocoder> log) : IGeocoder
+    GeoapifyKey key, GeocodeBudget budget, ILogger<GeoapifyGeocoder> log) : IGeocoder
 {
     /// <summary>Shown under place results. Geoapify's free plan requires "Powered by Geoapify";
     /// the data is OpenStreetMap's (ODbL), which always requires its own credit.</summary>
@@ -58,6 +58,11 @@ public class GeoapifyGeocoder(HttpClient http, GeocodeCache cache, IConfiguratio
 
     private async Task<GeocodeResponse> SearchUpstreamAsync(string query, CancellationToken ct)
     {
+        // Global daily cap (GeocodeBudget). Fail fast when it is already spent (no queueing); the
+        // budget is only charged right before the upstream request, so a request cancelled while
+        // waiting for the spacing gate costs nothing.
+        if (budget.IsSpent)
+            throw new GeocodeBudgetExhaustedException();
         await UpstreamGate.WaitAsync(ct);
         try
         {
@@ -70,6 +75,10 @@ public class GeoapifyGeocoder(HttpClient http, GeocodeCache cache, IConfiguratio
             _nextUpstreamAllowedUtc = DateTimeOffset.UtcNow + MinUpstreamInterval;
             UpstreamGate.Release();
         }
+
+        ct.ThrowIfCancellationRequested();
+        if (!budget.TryConsume())
+            throw new GeocodeBudgetExhaustedException();
 
         // Never log the free-text query itself: it is often a home address.
         log.LogDebug("Geoapify upstream call (query length {Length})", query.Length);

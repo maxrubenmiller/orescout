@@ -26,14 +26,17 @@ public static class ApiEndpoints
     /// <summary>Claims kept in a snapshot that would otherwise exceed <see cref="MaxSnapshotBytes"/>.</summary>
     private const int SnapshotClaimsCap = 25;
 
-    public static void MapApiV1(this WebApplication app)
+    /// <param name="pinsEnabled">Features:Pins. When false the pin routes are not mapped at all, so
+    /// every /api/v1/pins request (any method, export included) falls through to 404.</param>
+    public static void MapApiV1(this WebApplication app, bool pinsEnabled = true)
     {
         var v1 = app.MapGroup("/api/v1");
         MapHealth(v1);
         MapMeta(v1);
         MapGeocode(v1);
         MapAssessment(v1);
-        MapPins(v1);
+        if (pinsEnabled)
+            MapPins(v1);
         MapEntitlements(v1);
     }
 
@@ -131,7 +134,7 @@ public static class ApiEndpoints
             return Results.Ok(new MetaResponse(
                 m.GetValueOrDefault("padus_version"), m.GetValueOrDefault("padus_date"),
                 m.GetValueOrDefault("sma_date"), m.GetValueOrDefault("claims_as_of"), states, sources,
-                regionGateActive));
+                regionGateActive, m.GetValueOrDefault("release_id")));
         });
 
     // ---- Geocode -----------------------------------------------------------
@@ -146,6 +149,11 @@ public static class ApiEndpoints
             try
             {
                 return Results.Ok(await geo.SearchAsync(q, ct));
+            }
+            catch (GeocodeBudgetExhaustedException)
+            {
+                return Err(503, "geocode_budget_exhausted",
+                    "Place search has reached today's limit. You can still pan the map and click any point to check it.");
             }
             // Nominatim down or timed out (the HttpClient timeout surfaces as an OCE) is a
             // degraded dependency, not a bug → 503, retryable. Client aborts still propagate.

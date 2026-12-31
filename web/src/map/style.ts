@@ -1,6 +1,7 @@
 import type { StyleSpecification, FilterSpecification } from 'maplibre-gl';
 import type { FeatureCollection } from 'geojson';
 import { tileBaseUrl, mapboxToken } from '../api';
+import { ALLOW_KEYLESS_IMAGERY, ESRI_API_KEY } from '../config';
 import type { Basemap } from '../store';
 
 // The MapLibre map is created once on mount; Fast Refresh won't recreate it, so edits to the
@@ -80,15 +81,32 @@ export const ALL_ACCESS_LAYER_IDS = [
 // rendered blank at state-wide zooms (IMP-07 / review finding F-3).
 export const LOWZOOM_SPLIT = 9;
 
+/**
+ * Satellite needs a licensed source in the public build: an Esri ArcGIS Location Platform key
+ * (VITE_ESRI_API_KEY) or a Mapbox token. The keyless Esri endpoint is for local development only
+ * (VITE_ALLOW_KEYLESS_IMAGERY=false in the public build). Without any of them the satellite option
+ * is hidden and the map opens on topo.
+ */
+export const SATELLITE_AVAILABLE = Boolean(ESRI_API_KEY || mapboxToken || ALLOW_KEYLESS_IMAGERY);
+
 export function basemapTiles(b: Basemap): { tiles: string[]; attribution: string } {
+  if (b === 'satellite' && !SATELLITE_AVAILABLE) b = 'topo';
   if (b === 'satellite') {
+    if (ESRI_API_KEY) {
+      // Esri's token-authenticated World Imagery tile service (ArcGIS Location Platform). The key is
+      // public by design and restricted to this site's domain in the Esri dashboard.
+      return {
+        tiles: [`https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token=${encodeURIComponent(ESRI_API_KEY)}`],
+        attribution: 'Powered by Esri · Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+      };
+    }
     if (mapboxToken) {
       return {
         tiles: [`https://api.mapbox.com/v4/mapbox.satellite/{z}/{x}/{y}@2x.jpg?access_token=${mapboxToken}`],
         attribution: '© Mapbox © Maxar',
       };
     }
-    // Keyless fallback for local dev (Esri World Imagery). See docs/planning/PROJECT_PLAN.md §7.
+    // Keyless fallback for local dev only (Esri World Imagery). See docs/planning/PROJECT_PLAN.md §7.
     return {
       tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
       attribution: 'Imagery © Esri',

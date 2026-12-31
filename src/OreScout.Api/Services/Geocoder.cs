@@ -22,7 +22,8 @@ public interface IGeocoder
 /// Nominatim. Upstream failures propagate as HttpRequestException / timeout; the /geocode
 /// endpoint maps them to 503 geocode_unavailable.
 /// </summary>
-public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg, ILogger<NominatimGeocoder> log) : IGeocoder
+public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg, GeocodeBudget budget,
+    ILogger<NominatimGeocoder> log) : IGeocoder
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan MinUpstreamInterval = TimeSpan.FromSeconds(1);
@@ -72,12 +73,21 @@ public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfigurati
 
     private async Task<GeocodeResponse> SearchUpstreamAsync(string query, CancellationToken ct)
     {
+        // Global daily cap (GeocodeBudget). Fail fast when it is already spent (no queueing); the
+        // budget is only charged right before the upstream request, so a request cancelled while
+        // waiting for the spacing gate costs nothing.
+        if (budget.IsSpent)
+            throw new GeocodeBudgetExhaustedException();
         await UpstreamGate.WaitAsync(ct);
         try
         {
             var wait = _nextUpstreamAllowedUtc - DateTimeOffset.UtcNow;
             if (wait > TimeSpan.Zero)
                 await Task.Delay(wait, ct);
+
+            ct.ThrowIfCancellationRequested();
+            if (!budget.TryConsume())
+                throw new GeocodeBudgetExhaustedException();
 
             // Never log the free-text query itself: it is often a home address.
             log.LogDebug("Nominatim upstream call at {At:HH:mm:ss.fff} (query length {Length})",

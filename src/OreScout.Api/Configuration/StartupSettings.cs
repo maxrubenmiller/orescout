@@ -87,6 +87,58 @@ public static class StartupSettings
             ? "OreScout/0.1 (development build; no contact configured)"
             : $"OreScout/0.1 ({contact})";
 
+    /// <summary>Passwords committed for local development (docker-compose.yml, db/01_init.sql,
+    /// appsettings.json). Never valid outside Development.</summary>
+    private static readonly string[] DevDefaultDbPasswords = ["postgres", "orescout_app", "tileserv"];
+
+    /// <summary>
+    /// Outside Development the API must connect as its least-privilege role with a real password:
+    /// refuse a missing connection string, the <c>postgres</c> owner/superuser, a blank password, or
+    /// any of the committed development passwords. (Development keeps the appsettings.json default.)
+    /// </summary>
+    public static string ResolveConnectionString(IConfiguration cfg, IHostEnvironment env)
+    {
+        var cs = cfg.GetConnectionString("Postgres");
+        if (string.IsNullOrWhiteSpace(cs))
+            throw new InvalidOperationException("ConnectionStrings:Postgres is not configured.");
+        if (env.IsDevelopment())
+            return cs;
+
+        Npgsql.NpgsqlConnectionStringBuilder b;
+        try { b = new Npgsql.NpgsqlConnectionStringBuilder(cs); }
+        catch (ArgumentException ex)
+        {
+            throw new InvalidOperationException("ConnectionStrings:Postgres is not a valid connection string.", ex);
+        }
+
+        if (string.Equals(b.Username, "postgres", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException(
+                "ConnectionStrings:Postgres uses the postgres owner account. Outside Development the API " +
+                "must connect as the least-privilege orescout_app role.");
+        if (string.IsNullOrWhiteSpace(b.Password))
+            throw new InvalidOperationException(
+                "ConnectionStrings:Postgres has no password. Set the orescout_app password from the environment.");
+        if (DevDefaultDbPasswords.Contains(b.Password, StringComparer.Ordinal))
+            throw new InvalidOperationException(
+                "ConnectionStrings:Postgres uses a committed development password. Set a real " +
+                $"database password before running outside Development (environment: {env.EnvironmentName}).");
+        return cs;
+    }
+
+    /// <summary>
+    /// Whether the pin endpoints are served. Features:Pins wins when set; otherwise pins are ON
+    /// everywhere except Production, which fails closed (the public demo has no per-user ownership).
+    /// </summary>
+    public static bool ResolvePinsEnabled(IConfiguration cfg, IHostEnvironment env)
+    {
+        var raw = cfg["Features:Pins"];
+        if (string.IsNullOrWhiteSpace(raw))
+            return !env.IsProduction();
+        if (bool.TryParse(raw.Trim(), out var v))
+            return v;
+        throw new InvalidOperationException($"Features:Pins must be true or false (got '{raw}').");
+    }
+
     private static string Resolve(IConfiguration cfg, IHostEnvironment env,
         string envVar, string configKey, string devDefault, string label)
     {

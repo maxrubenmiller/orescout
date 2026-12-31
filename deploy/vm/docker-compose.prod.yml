@@ -1,0 +1,131 @@
+# OreScout public demo: production stack for one VM behind Cloudflare Tunnel (docs: deploy/vm/README.md).
+#
+#   cloudflared ─edge─▶ caddy ─backend─▶ api ──db──▶ postgres
+#                               └──────▶ pg_tileserv ─db─┘
+#
+# Nothing is published on the host: the only way in is the outbound Tunnel. Every secret comes from
+# deploy/vm/.env (mode 600, never committed; see .env.example) and each service receives only the
+# variables it needs. Run every command with this file and the same project name:
+#   cd /opt/orescout/deploy/vm && docker compose -f docker-compose.prod.yml <command>
+# (COMPOSE_PROJECT_NAME=orescout-prod is set in .env.)
+
+name: ${COMPOSE_PROJECT_NAME:-orescout-prod}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "5" }
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: miningapp
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # First boot only: extensions, schemas, roles (with placeholder passwords that seed.sh rotates
+      # before anything connects), classifier functions, tile grants. fixtures/ is never auto-run.
+      - ../../db/01_init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ../../db/02_classifier.sql:/docker-entrypoint-initdb.d/02_classifier.sql:ro
+      - ../../db/03_tile_publication.sql:/docker-entrypoint-initdb.d/03_tile_publication.sql:ro
+    shm_size: 256mb
+    networks: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d miningapp"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  pg_tileserv:
+    # Same pinned build as the dev stack (Dependabot proposes updates).
+    image: pramsey/pg_tileserv:20250131@sha256:e390325edd16061a4486142f08c18ee12fa22f9c5ab72928c9b36e6f79ed84be
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      DATABASE_URL: postgresql://tileserv_ro:${TILESERV_DB_PASSWORD:?set TILESERV_DB_PASSWORD in .env}@postgres:5432/miningapp
+      TS_CORSORIGINS: ${PUBLIC_ORIGIN:?set PUBLIC_ORIGIN in .env}
+      TS_DBTIMEOUT: "30"
+    networks: [db, backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    image: orescout/api:${APP_REVISION:?set APP_REVISION (git SHA) in .env}
+    build:
+      context: ../..
+      dockerfile: src/OreScout.Api/Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__Postgres: Host=postgres;Port=5432;Database=miningapp;Username=orescout_app;Password=${ORESCOUT_APP_DB_PASSWORD:?set ORESCOUT_APP_DB_PASSWORD in .env}
+      ORESCOUT_API_KEY: ${ORESCOUT_API_KEY:?set ORESCOUT_API_KEY in .env}
+      ORESCOUT_GEOAPIFY_API_KEY: ${ORESCOUT_GEOAPIFY_API_KEY:?set ORESCOUT_GEOAPIFY_API_KEY in .env}
+      Geocoder__DailyUpstreamBudget: ${GEOCODE_DAILY_BUDGET:-2500}
+      Features__Pins: "false"
+      Cors__AllowedOrigins__0: ${PUBLIC_ORIGIN}
+      TileServ__CatalogUrl: http://pg_tileserv:7800/index.json
+      # Only Caddy's fixed address may supply X-Forwarded-For.
+      ForwardedHeaders__KnownProxies__0: 172.30.20.3
+    networks: [db, backend]
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  caddy:
+    # Tagged by BOTH app revision and data release: a new app commit on the same data gets a new
+    # tag, so the previous frontend image keeps its name and stays available for rollback (and
+    # `docker image prune`, which only removes untagged images, never deletes it).
+    image: orescout/web:${APP_REVISION:?set APP_REVISION (git SHA) in .env}-${RELEASE_ID:?set RELEASE_ID in .env}
+    build:
+      context: ../..
+      dockerfile: deploy/vm/caddy/Dockerfile
+      args:
+        APP_REVISION: ${APP_REVISION}
+        RELEASE_ID: ${RELEASE_ID}
+        PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
+        VITE_ESRI_API_KEY: ${VITE_ESRI_API_KEY:-}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      ORESCOUT_API_KEY: ${ORESCOUT_API_KEY}
+      RELEASE_ID: ${RELEASE_ID}
+      CLOUDFLARED_IP: 172.30.10.2
+    networks:
+      edge: { ipv4_address: 172.30.10.3 }
+      backend: { ipv4_address: 172.30.20.3 }
+    depends_on: [api, pg_tileserv]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/api/v1/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  cloudflared:
+    # The demo is PUBLIC as soon as this connects. Start it last, after the checks in README §First deploy.
+    image: cloudflare/cloudflared:2025.11.1
+    restart: unless-stopped
+    logging: *logging
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?set TUNNEL_TOKEN in .env}
+    networks:
+      edge: { ipv4_address: 172.30.10.2 }
+    depends_on: [caddy]
+    profiles: [public]
+
+volumes:
+  pgdata:
+
+networks:
+  # Postgres has no route out and no route in except from api / pg_tileserv.
+  db:
+    internal: true
+  # Fixed addresses (caddy, cloudflared) sit below .128; Docker hands out .128+ automatically, so
+  # a container that starts first can never take a reserved address.
+  backend:
+    ipam: { config: [{ subnet: 172.30.20.0/24, ip_range: 172.30.20.128/25 }] }
+  edge:
+    ipam: { config: [{ subnet: 172.30.10.0/24, ip_range: 172.30.10.128/25 }] }
