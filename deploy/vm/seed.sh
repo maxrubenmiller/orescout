@@ -35,7 +35,8 @@ for v in POSTGRES_PASSWORD ORESCOUT_APP_DB_PASSWORD TILESERV_DB_PASSWORD RELEASE
 done
 dc() { docker compose --env-file "$ENV_FILE" "$@"; }
 psql_owner() { dc exec -T postgres psql -U postgres -d miningapp -v ON_ERROR_STOP=1 "$@"; }
-q() { psql_owner -tAq -c "$1"; }
+# </dev/null: docker exec would otherwise swallow the stdin of any loop q() runs inside.
+q() { psql_owner -tAq -c "$1" </dev/null; }
 
 echo "target: project=${COMPOSE_PROJECT_NAME:-?}  files=$COMPOSE_FILE  release=$RELEASE_ID"
 
@@ -51,7 +52,7 @@ echo "  ✓ checksum and release id match"
 
 # ---- 2. fresh target only ------------------------------------------------------------------------
 step "2. target must be freshly initialised"
-dc ps --status running postgres | grep -q postgres || die "postgres is not running (docker compose up -d postgres first)"
+dc ps --status running postgres </dev/null | grep -q postgres || die "postgres is not running (docker compose up -d postgres first)"
 for i in $(seq 1 60); do q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
 existing=$(q "SELECT count(*) FROM pg_tables WHERE schemaname='tiles'")
 [ "$existing" = "0" ] || die "tiles already has $existing table(s). Never reseed a live volume: seed a NEW volume."

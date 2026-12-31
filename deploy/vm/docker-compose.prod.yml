@@ -119,7 +119,9 @@ networks:
   # Postgres has no route out and no route in except from api / pg_tileserv.
   db:
     internal: true
+  # Fixed addresses (caddy, cloudflared) sit below .128; Docker hands out .128+ automatically, so
+  # a container that starts first can never take a reserved address.
   backend:
-    ipam: { config: [{ subnet: 172.30.20.0/24 }] }
+    ipam: { config: [{ subnet: 172.30.20.0/24, ip_range: 172.30.20.128/25 }] }
   edge:
-    ipam: { config: [{ subnet: 172.30.10.0/24 }] }
+    ipam: { config: [{ subnet: 172.30.10.0/24, ip_range: 172.30.10.128/25 }] }
