@@ -9,8 +9,11 @@
 #                                              and restart them: the "new app commit, same data" path
 #   ./deploy/vm/rehearse.sh check              Tier-A, then verify_release.sh (the production checks),
 #                                              then failure simulations that only ever run locally
-#   ./deploy/vm/rehearse.sh rollback-drill <A> deploy commit A, then HEAD (B), roll back to A without
-#                                              rebuilding, prune, and prove A's images survive
+#   ./deploy/vm/rehearse.sh rollback-drill <A> [--prune]
+#                                              deploy commit A, then HEAD (B), roll back to A without
+#                                              rebuilding, and prove both releases' images keep their
+#                                              tags. --prune also runs `docker image prune -f`, which
+#                                              is MACHINE-WIDE (all untagged images): opt-in only
 #   ./deploy/vm/rehearse.sh down               stop it and DELETE the rehearsal volume (asks first)
 #
 # env REHEARSAL_PORT (default 8088). The throwaway env file lives outside the repo:
@@ -217,7 +220,9 @@ print("; ".join(problems) or "ok " + ",".join(sorted(statuses)))' "$body" 2>&1)
 cmd_rollback_drill() {
   load_env
   local A B wt files_a
-  A=$(git -C "$REPO" rev-parse --short=12 "${1:?usage: rehearse.sh rollback-drill <commit A>}") || die "unknown commit $1"
+  local prune=0
+  [ "${2:-}" = "--prune" ] && prune=1
+  A=$(git -C "$REPO" rev-parse --short=12 "${1:?usage: rehearse.sh rollback-drill <commit A> [--prune]}") || die "unknown commit $1"
   B=$(git -C "$REPO" rev-parse --short=12 HEAD)
   [ "$A" != "$B" ] || die "commit A must differ from HEAD"
   [ -z "$(git -C "$REPO" status --porcelain -- src web deploy config)" ] || die "commit your changes first: B is built from this tree"
@@ -252,11 +257,17 @@ cmd_rollback_drill() {
   echo "== 3. roll back to A: only APP_REVISION changes, nothing is rebuilt =="
   APP_REVISION=$A dc up -d --no-build api caddy >/dev/null 2>&1; wait_gateway
   expect_live "$A" "rolled back"
-  echo "== 4. routine cleanup keeps every tagged image =="
-  docker image prune -f >/dev/null
-  local img
+  # `docker image prune` only removes UNTAGGED images, so a release whose images keep their tags is
+  # safe from routine cleanup. The default drill proves the tags; --prune also runs the real thing.
+  local img when="tagged (safe from docker image prune)"
+  if [ "$prune" = 1 ]; then
+    echo "== 4. routine cleanup (--prune: docker image prune -f, machine-wide) =="
+    docker image prune -f >/dev/null; when="still present after docker image prune"
+  else
+    echo "== 4. both releases' images keep their tags (pass --prune to also run docker image prune) =="
+  fi
   for img in "orescout/api:$A" "orescout/web:$A-$RELEASE_ID" "orescout/api:$B" "orescout/web:$B-$RELEASE_ID"; do
-    docker image inspect "$img" >/dev/null 2>&1 && ok "after docker image prune: $img still present" || bad "$img deleted by prune"
+    docker image inspect "$img" >/dev/null 2>&1 && ok "$img $when" || bad "$img missing"
   done
   echo "== 5. back to B (the env file's APP_REVISION) =="
   set_env APP_REVISION "$B"

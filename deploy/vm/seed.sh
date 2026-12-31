@@ -48,6 +48,8 @@ mfield() { python3 -c "import json,sys; d=json.load(open('$M')); print(eval(sys.
 [ "$(mfield 'd["release_id"]')" = "$RELEASE_ID" ] \
   || die "RELEASE_ID in .env ($RELEASE_ID) does not match the manifest ($(mfield 'd["release_id"]'))"
 [ "$(sha256 "$D")" = "$(mfield 'd["dump"]["sha256"]')" ] || die "seed.dump checksum does not match the manifest"
+python3 "$HERE/lib/manifest_counts.py" "$M" "$RELEASE_ID" "$HERE/../../db/03_tile_publication.sql" >/dev/null \
+  || die "manifest failed validation (above)"
 echo "  ✓ checksum and release id match"
 
 # ---- 2. fresh target only ------------------------------------------------------------------------
@@ -110,11 +112,19 @@ echo "  ✓ tile grants reapplied, statistics updated"
 # ---- 7. verify -----------------------------------------------------------------------------------
 step "7. verify"
 fail=0
+# public.meta gains exactly one row here (release_id, stamped in step 5) unless the export had it.
+# Validate first (lib/manifest_counts.py): a malformed manifest must fail, never yield zero checks.
+expected=$(python3 "$HERE/lib/manifest_counts.py" "$M" "$RELEASE_ID" "$HERE/../../db/03_tile_publication.sql") \
+  || die "manifest failed validation (above)"
+want_n=$(printf '%s\n' "$expected" | grep -c .)
+checked=0
 while IFS=$'\t' read -r table want; do
+  [ -n "$table" ] || continue
+  checked=$((checked+1))
   got=$(q "SELECT count(*) FROM $table")
   if [ "$got" = "$want" ]; then echo "  ✓ $table: $got rows"; else echo "  ✗ $table: $got rows, manifest says $want"; fail=1; fi
-# public.meta gains exactly one row here (release_id, stamped in step 5) unless the export had it.
-done < <(python3 -c "import json; m=json.load(open('$M')); t=m['tables']; t['public.meta'] += 0 if 'release_id' in m['meta'] else 1; [print(f'{k}\t{v}') for k,v in t.items()]")
+done <<< "$expected"
+if [ "$checked" -eq "$want_n" ] && [ "$checked" -ge 12 ]; then echo "  ✓ all $checked manifest tables checked"; else echo "  ✗ only $checked of $want_n manifest tables checked"; fail=1; fi
 nogist=$(q "SELECT string_agg(t.tablename, ' ') FROM pg_tables t WHERE t.schemaname='tiles'
             AND NOT EXISTS (SELECT 1 FROM pg_indexes i WHERE i.schemaname='tiles' AND i.tablename=t.tablename
                             AND i.indexdef ILIKE '%USING gist%')")

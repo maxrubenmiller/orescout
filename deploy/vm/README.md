@@ -76,8 +76,14 @@ Rehearse it locally before anything goes to the server:
    - turn on **automatic snapshots**;
    - set an **AWS Budgets** alert (e.g. $50/month).
 2. **Provider firewall:** inbound TCP 22 from your IP only. Nothing else inbound. On Lightsail
-   (Networking tab), delete the default HTTP (80) rule and restrict SSH to your IP. Lightsail's
-   browser SSH needs its own checkbox ("Allow Lightsail browser SSH") if you want it.
+   (instance → Networking), a dual-stack instance has **IPv4 and IPv6** rules; check both (newer
+   consoles show them in one table with "Any IPv4 or IPv6 address"):
+   - delete HTTP (80) and HTTPS (443) for both address families;
+   - SSH (22): Custom source = your IP only (e.g. `203.0.113.7/32`); no `0.0.0.0/0`, no `::/0`;
+   - untick "Lightsail browser SSH client" (IPv4 and IPv6) unless you want it.
+
+   Then test from your laptop: each of these must print `000` (no answer):
+   `for p in 80 443 5432 7800; do curl -q -s -o /dev/null -m 5 -w "$p %{http_code}\n" http://<static IP>:$p/; done`
 3. **Cloudflare Zero Trust → Networks → Tunnels → Create** `orescout`. Choose *Docker*, copy only
    the token into your password manager. Public hostname: `orescout.<domain>` → service
    `http://caddy:80`.
@@ -105,9 +111,12 @@ mkdir -p /home/orescout/.ssh && cp /home/ubuntu/.ssh/authorized_keys /home/oresc
 chown -R orescout:orescout /home/orescout/.ssh && chmod 700 /home/orescout/.ssh
 passwd orescout                                    # sudo password (yours, in your password manager)
 
-# SSH: keys only, no root login (a drop-in file wins over the image defaults)
-printf 'PasswordAuthentication no\nPermitRootLogin no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/99-orescout.conf
+# SSH: keys only, no root login. OpenSSH keeps the FIRST value it reads and includes
+# sshd_config.d/*.conf in name order, so the file is named 01- to come before the image's own.
+printf 'PasswordAuthentication no\nPermitRootLogin no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/01-orescout.conf
 sshd -t && systemctl restart ssh
+# Check the EFFECTIVE settings: all three must print "no".
+sshd -T | grep -E '^(passwordauthentication|permitrootlogin|kbdinteractiveauthentication) '
 # KEEP this session open and test `ssh orescout@…` from a NEW terminal window before closing it.
 
 # 2 GB swap: a safety margin for image builds and Postgres (Lightsail images ship with none)
@@ -190,6 +199,12 @@ When it ends `0 failed`, **go public:**
 ```bash
 # 6
 dcp --profile public up -d cloudflared       # the site is live as soon as this connects
+```
+
+**Before warming:** record the first, cold visit (empty Cloudflare cache) as the checklist's cold
+measurement. Then warm the cache and do the remaining visits:
+
+```bash
 ./warm.sh                                    # fill the cache for the opening view (Nevada, z5-7)
 ```
 
@@ -231,7 +246,10 @@ Every box ticked before the URL goes to anyone. Copy it into the release log not
 - [ ] Speed: five fresh-browser visits at 1366 × 768 on the same connection, measured from navigation
       to a basemap with the default legality overlay drawn and ready for a click (a screen
       recording or browser trace; a page-load event or blank basemap doesn't count). Record:
-      - cold load (first visit, before warming) and cached load (after `./warm.sh`);
+      - order: start the tunnel → the first visit, before `./warm.sh` (cold: empty Cloudflare
+        cache) → `./warm.sh` → the remaining fresh-browser visits (warm). A fresh browser profile
+        clears only the browser's cache, not Cloudflare's, so the cold number exists only once;
+      - cold load and cached load, recorded separately;
       - all five times and the median, against the **3 s median** target;
       - the time to a usable map, the initial tile requests and their `cf-cache-status`;
       - the acknowledgement notice's delay, separately;

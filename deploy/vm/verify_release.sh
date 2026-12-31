@@ -94,13 +94,20 @@ meta_rid=$(curl -q -s -m 20 "$BASE/api/v1/meta" | json 'd.get("releaseId")')
 
 # ---- 1. Seed agrees with its manifest --------------------------------------------------------
 step "Seed vs manifest"
-while IFS=$'\t' read -r table want; do
-  got=$(q "SELECT count(*) FROM $table")
-  [ "$got" = "$want" ] && ok "$table: $got rows" || bad "$table: ${got:-?} rows, manifest says $want"
-done < <(python3 -c "
-import json; m=json.load(open('$MANIFEST')); t=m['tables']
-t['public.meta'] += 0 if 'release_id' in m['meta'] else 1   # seed.sh stamps release_id
-[print(f'{k}\t{v}') for k,v in t.items()]")
+# Validate first (lib/manifest_counts.py): a malformed manifest must fail, never yield zero checks.
+if expected=$(python3 "$HERE/lib/manifest_counts.py" "$MANIFEST" "$RELEASE_ID" "$REPO/db/03_tile_publication.sql"); then
+  want_n=$(printf '%s\n' "$expected" | grep -c .)
+  checked=0
+  while IFS=$'\t' read -r table want; do
+    [ -n "$table" ] || continue
+    checked=$((checked+1))
+    got=$(q "SELECT count(*) FROM $table")
+    [ "$got" = "$want" ] && ok "$table: $got rows" || bad "$table: ${got:-?} rows, manifest says $want"
+  done <<< "$expected"
+  [ "$checked" -eq "$want_n" ] && [ "$checked" -ge 12 ] && ok "all $checked manifest tables checked" || bad "only $checked of $want_n manifest tables checked"
+else
+  bad "manifest failed validation (above): table counts not checked"
+fi
 claims_db=$(q "SELECT value FROM public.meta WHERE key='claims_as_of'")
 claims_mf=$(python3 -c "import json; print(json.load(open('$MANIFEST'))['meta'].get('claims_as_of') or '')")
 [ -n "$claims_db" ] && [ "$claims_db" = "$claims_mf" ] && ok "claims snapshot date = $claims_db" || bad "claims_as_of: db '$claims_db', manifest '$claims_mf'"
