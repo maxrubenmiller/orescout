@@ -80,6 +80,8 @@ export interface Meta {
   claimsAsOf: string | null;
   supportedStates: string[];
   dataSources: DataSourceInfo[];
+  /** Data release the server was seeded with (deploy/vm); null locally. */
+  releaseId?: string | null;
 }
 
 /** One freshness-registry row (public.data_sources; docs/DATA_REFRESH_PLAN.md).

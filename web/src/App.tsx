@@ -5,6 +5,8 @@ import AssessmentPanel from './components/AssessmentPanel';
 import SearchBar from './components/SearchBar';
 import AckModal from './components/AckModal';
 import PanelToggleIcon from './components/PanelToggleIcon';
+import AboutPanel from './components/AboutPanel';
+import ReleaseBanner from './components/ReleaseBanner';
 
 export default function App() {
   const toggleLeft = useUI((s) => s.toggleLeftPanel);
@@ -23,7 +25,9 @@ export default function App() {
           </button>
           <span className="brand">OreScout</span>
           <SearchBar />
+          <AboutPanel />
         </header>
+        <ReleaseBanner />
         <div className="stage">
           <LeftPanel />
           <MapView />

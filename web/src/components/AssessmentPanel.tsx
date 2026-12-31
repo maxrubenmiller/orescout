@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useUI } from '../store';
+import { PINS_ENABLED } from '../config';
 import { useActiveAssessment, useCreatePin } from '../hooks';
 import type { Assessment, CollectingStatus, AmbiguityType } from '../types';
 import type { MarkerProps } from '../store';
@@ -256,7 +257,7 @@ function Result({ a, lat, lng, showSaveForm }: { a: Assessment; lat: number; lng
       {/* Keyed by location: the mutation state (isSuccess "✓ Saved") lives in the form instance,
           and react-query's 5-min assessment cache means Result does NOT unmount when revisiting a
           cached point — without the key, a save at point B leaks "✓ Saved" onto point A. */}
-      {showSaveForm && <SaveForm key={`${lat},${lng}`} lat={lat} lng={lng} />}
+      {showSaveForm && PINS_ENABLED && <SaveForm key={`${lat},${lng}`} lat={lat} lng={lng} />}
 
       {r.cannotModel.length > 0 && (
         <p className="cannot-model">

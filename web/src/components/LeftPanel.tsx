@@ -4,6 +4,9 @@ import { usePins, useDeletePin, useMeta, useIsEntitled } from '../hooks';
 import { FEATURES } from '../features';
 import { api } from '../api';
 import type { Pin } from '../types';
+import { PINS_ENABLED, CLAIMS_SNAPSHOT_MODE } from '../config';
+import { claimsOverlayAllowed, formatDate, parseClaimsAsOf } from '../claimsSnapshot';
+import { SATELLITE_AVAILABLE } from '../map/style';
 
 export default function LeftPanel() {
   const open = useUI((s) => s.leftPanelOpen);
@@ -14,10 +17,12 @@ export default function LeftPanel() {
   return (
     <aside className="panel left">
       <div className="tabs">
-        <button className={tab === 'layers' ? 'tab active' : 'tab'} onClick={() => setTab('layers')}>Layers</button>
-        <button className={tab === 'pins' ? 'tab active' : 'tab'} onClick={() => setTab('pins')}>My Pins</button>
+        <button className={tab === 'layers' || !PINS_ENABLED ? 'tab active' : 'tab'} onClick={() => setTab('layers')}>Layers</button>
+        {PINS_ENABLED && (
+          <button className={tab === 'pins' ? 'tab active' : 'tab'} onClick={() => setTab('pins')}>My Pins</button>
+        )}
       </div>
-      <div className="panel-body">{tab === 'layers' ? <Layers /> : <Pins />}</div>
+      <div className="panel-body">{tab === 'layers' || !PINS_ENABLED ? <Layers /> : <Pins />}</div>
     </aside>
   );
 }
@@ -26,6 +31,8 @@ function Layers() {
   const layers = useUI((s) => s.layers);
   const toggle = useUI((s) => s.toggleLayer);
   const basemap = useUI((s) => s.basemap);
+  const { data: meta } = useMeta();
+  const claimsAllowed = claimsOverlayAllowed(meta);
   const setBasemap = useUI((s) => s.setBasemap);
   // Paywall seam (§6.14): data overlays are gateable capabilities. Fail-open today (everything
   // granted) — a locked layer disables its toggle and shows an upgrade chip, no behavior change now.
@@ -44,10 +51,11 @@ function Layers() {
       </Section>
       <Section k="dataLayers" title="Data layers">
         <label className={isEntitled(FEATURES.layerClaims) ? 'chk' : 'chk locked'}>
-          <input type="checkbox" checked={layers.claims} disabled={!isEntitled(FEATURES.layerClaims)} onChange={() => toggle('claims')} /> <span className="sw sw-claims" /> Active mining claims
+          <input type="checkbox" checked={layers.claims && claimsAllowed} disabled={!isEntitled(FEATURES.layerClaims) || !claimsAllowed} onChange={() => toggle('claims')} /> <span className="sw sw-claims" /> Active mining claims
           {!isEntitled(FEATURES.layerClaims) && <span className="lock-chip">🔒 Upgrade</span>}
         </label>
         <p className="hint">Orange = recorded BLM claims (zoom to ~9+ to see them). Also listed per-location when you click the map.</p>
+        {CLAIMS_SNAPSHOT_MODE && <ClaimsSnapshotNote />}
         <ExpandableRow k="waterways" label="Waterways">
           <label className={isEntitled(FEATURES.layerWaterways) ? 'chk' : 'chk locked'}>
             <input type="checkbox" checked={layers.waterways} disabled={!isEntitled(FEATURES.layerWaterways)} onChange={() => toggle('waterways')} /> <span className="sw sw-water" /> Waterways
@@ -111,7 +119,7 @@ function Layers() {
       </Section>
       <section>
         <h4>Base map</h4>
-        {(['satellite', 'topo', 'street'] as Basemap[]).map((b) => (
+        {((SATELLITE_AVAILABLE ? ['satellite', 'topo', 'street'] : ['topo', 'street']) as Basemap[]).map((b) => (
           <label className="chk" key={b}>
             <input type="radio" name="basemap" checked={basemap === b} onChange={() => setBasemap(b)} /> {b[0].toUpperCase() + b.slice(1)}
           </label>
@@ -186,16 +194,11 @@ function DataVintage() {
   const { data: meta } = useMeta();
   if (!meta) return null;
 
-  // claimsAsOf arrives as Postgres timestamptz text ("2026-06-18 23:18:10.139105+00") — make it
-  // ISO-parseable ("T" separator, full "+00:00" offset) before Date() sees it.
-  const claims = meta.claimsAsOf
-    ? new Date(meta.claimsAsOf.replace(' ', 'T').replace(/([+-]\d{2})$/, '$1:00'))
-    : null;
-  const claimsValid = claims != null && !Number.isNaN(claims.getTime());
-  const claimsStale = claimsValid && LOADED_AT - claims.getTime() > 48 * 60 * 60 * 1000;
-  const claimsLabel = claimsValid
-    ? claims.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
-    : meta.claimsAsOf ?? 'unknown';
+  const claims = parseClaimsAsOf(meta.claimsAsOf);
+  // Snapshot mode (public demo): the overlay is frozen on purpose, so age is not a pipeline fault.
+  const claimsStale = !CLAIMS_SNAPSHOT_MODE && claims != null
+    && LOADED_AT - claims.getTime() > 48 * 60 * 60 * 1000;
+  const claimsLabel = claims ? formatDate(claims) : meta.claimsAsOf ?? 'unknown';
 
   // Generic freshness badges from the registry (docs/DATA_REFRESH_PLAN.md). The two lines above
   // stay as-is (padus + claims have bespoke wording the diags pin); the registry renders every
@@ -208,10 +211,18 @@ function DataVintage() {
   return (
     <section className="vintage">
       <p className="hint">Land data: {meta.padUsVersion ?? 'unknown'} ({meta.padUsDate ?? 'date unknown'})</p>
-      <p className={claimsStale ? 'hint warn' : 'hint'}>
-        Claims data as of {claimsLabel}
-        {claimsStale && ' — ⚠ claims overlay may be stale'}
-      </p>
+      {CLAIMS_SNAPSHOT_MODE ? (
+        <p className={claims ? 'hint' : 'hint warn'}>
+          {claims
+            ? <>Claims overlay: snapshot from {claimsLabel} (not live)</>
+            : <>Claims overlay unavailable: snapshot date unknown</>}
+        </p>
+      ) : (
+        <p className={claimsStale ? 'hint warn' : 'hint'}>
+          Claims data as of {claimsLabel}
+          {claimsStale && ' — ⚠ claims overlay may be stale'}
+        </p>
+      )}
       {registryBadges.map((d) => (
         <p key={d.sourceKey} className={d.stale ? 'hint warn' : 'hint'}>
           {SOURCE_LABELS[d.sourceKey] ?? d.sourceKey}: {d.refreshedAt ? new Date(d.refreshedAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'unknown'}
@@ -219,6 +230,26 @@ function DataVintage() {
         </p>
       ))}
     </section>
+  );
+}
+
+/**
+ * Snapshot mode: the claims overlay is frozen, so say so right under its toggle, with the date,
+ * and point at the live per-click check (ClaimsService queries BLM on every assessment; successful
+ * results are cached for up to an hour).
+ */
+function ClaimsSnapshotNote() {
+  const { data: meta } = useMeta();
+  if (!meta) return null;
+  const claims = parseClaimsAsOf(meta.claimsAsOf);
+  if (!claims) {
+    return <p className="hint warn">Claims overlay unavailable: its snapshot date is unknown. Clicking a point still checks BLM live.</p>;
+  }
+  return (
+    <p className="hint">
+      Overlay is a snapshot from {formatDate(claims)}, not live. Clicking a point checks BLM&apos;s
+      claim records live (results may be up to an hour old).
+    </p>
   );
 }
 

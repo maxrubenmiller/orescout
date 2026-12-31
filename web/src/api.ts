@@ -22,7 +22,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
     headers: {
-      'X-Api-Key': KEY,
+      // The public build has no key: the gateway adds it server-side. Send nothing rather than
+      // an empty header.
+      ...(KEY ? { 'X-Api-Key': KEY } : {}),
       ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       ...init?.headers,
     },
@@ -55,7 +57,7 @@ export const api = {
   deletePin: (id: string) => request<void>(`/pins/${id}`, { method: 'DELETE' }),
 
   exportPin: async (id: string, format: 'gpx' | 'kml' = 'gpx'): Promise<Blob> => {
-    const res = await fetch(`${BASE}/pins/${id}/export?format=${format}`, { headers: { 'X-Api-Key': KEY } });
+    const res = await fetch(`${BASE}/pins/${id}/export?format=${format}`, { headers: KEY ? { 'X-Api-Key': KEY } : {} });
     if (!res.ok) throw new ApiError('export_failed', 'Export failed', res.status);
     return res.blob();
   },
