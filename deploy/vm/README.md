@@ -69,8 +69,15 @@ Rehearse it locally before anything goes to the server:
 
 ## 3. Provision (owner, in the dashboards)
 
-1. **VM:** Ubuntu 24.04 LTS, ≥8 GB RAM, ≥160 GB disk, your SSH key, **provider backups on**.
-2. **Provider firewall:** inbound TCP 22 from your IP only. Nothing else inbound.
+1. **VM:** x86 (the PostGIS image is amd64-only), Ubuntu 24.04 LTS, ≥8 GB RAM, ≥160 GB disk, your
+   SSH key, **provider backups on**. Chosen: **AWS Lightsail**, Oregon, Linux General Purpose 8 GB,
+   dual-stack (public IPv4). On Lightsail also:
+   - **attach a static IP** (free while attached) so the address survives a stop/start;
+   - turn on **automatic snapshots**;
+   - set an **AWS Budgets** alert (e.g. $50/month).
+2. **Provider firewall:** inbound TCP 22 from your IP only. Nothing else inbound. On Lightsail
+   (Networking tab), delete the default HTTP (80) rule and restrict SSH to your IP. Lightsail's
+   browser SSH needs its own checkbox ("Allow Lightsail browser SSH") if you want it.
 3. **Cloudflare Zero Trust → Networks → Tunnels → Create** `orescout`. Choose *Docker*, copy only
    the token into your password manager. Public hostname: `orescout.<domain>` → service
    `http://caddy:80`.
@@ -85,11 +92,16 @@ Rehearse it locally before anything goes to the server:
 
 ## 4. Server setup (once)
 
+First login: on Lightsail the user is `ubuntu` (root login and passwords are already off):
+`ssh -i ~/.ssh/orescout_lightsail ubuntu@<static IP>`, then `sudo -i`.
+
 ```bash
-# as root, after first SSH in
+# as root (sudo -i), after first SSH in
 adduser --disabled-password --gecos "" orescout
 usermod -aG sudo orescout
-mkdir -p /home/orescout/.ssh && cp ~/.ssh/authorized_keys /home/orescout/.ssh/
+# Copy the key from the login user. On Lightsail, root's own authorized_keys only prints
+# "Please login as ubuntu", so it must not be copied.
+mkdir -p /home/orescout/.ssh && cp /home/ubuntu/.ssh/authorized_keys /home/orescout/.ssh/
 chown -R orescout:orescout /home/orescout/.ssh && chmod 700 /home/orescout/.ssh
 passwd orescout                                    # sudo password (yours, in your password manager)
 
@@ -110,7 +122,8 @@ usermod -aG docker orescout
 mkdir -p /opt/orescout && chown orescout:orescout /opt/orescout
 ```
 
-Reconnect as `orescout` before continuing. Check that `ssh root@…` is refused.
+Reconnect as `orescout` (`ssh -i ~/.ssh/orescout_lightsail orescout@<static IP>`) before
+continuing. Check that `ssh root@…` is refused.
 
 ## 5. First deploy
 
