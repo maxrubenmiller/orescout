@@ -73,16 +73,18 @@ metajson=$(psqlq "SELECT json_object_agg(key, value) FROM public.meta")
 OUT="$OUTROOT/$RELEASE_ID"
 mkdir -p "$OUT"
 mv "$TMP/seed.dump" "$OUT/seed.dump"
-python3 - "$OUT/manifest.json" <<PY
+# JSON fragments are passed as arguments and parsed as JSON (never pasted into Python source).
+python3 - "$OUT/manifest.json" "$RELEASE_ID" "$GIT_SHA" "$DUMP_SHA" "$(wc -c < "$OUT/seed.dump" | tr -d ' ')" "$counts" "$metajson" <<'PY'
 import json, sys, datetime
+out, rid, sha, dsha, size, counts, meta = sys.argv[1:8]
 json.dump({
-  "release_id": "$RELEASE_ID",
-  "git_sha": "$GIT_SHA",
+  "release_id": rid,
+  "git_sha": sha,
   "exported_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-  "dump": {"file": "seed.dump", "sha256": "$DUMP_SHA", "bytes": $(wc -c < "$OUT/seed.dump" | tr -d ' ')},
-  "tables": $counts,
-  "meta": $metajson,
-}, open(sys.argv[1], "w"), indent=2)
+  "dump": {"file": "seed.dump", "sha256": dsha, "bytes": int(size)},
+  "tables": json.loads(counts),
+  "meta": json.loads(meta),
+}, open(out, "w"), indent=2)
 PY
 echo "RELEASE_ID=$RELEASE_ID" > "$OUT/release.env"
 
