@@ -1,0 +1,6 @@
+# Local rehearsal ONLY (deploy/vm/rehearse.sh). Publishes the gateway on 127.0.0.1 so the stack can
+# be tested from this machine. Never use this file on the server.
+services:
+  caddy:
+    ports:
+      - "127.0.0.1:${REHEARSAL_PORT:-8088}:80"

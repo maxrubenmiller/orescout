@@ -1,0 +1,115 @@
+# OreScout public-demo gateway (deploy/vm). Cloudflare terminates TLS; cloudflared reaches this
+# server over the private `edge` network. Nothing here is published on the host.
+#
+# Runtime environment (docker-compose.prod.yml):
+#   ORESCOUT_API_KEY   backend key, added to proxied API requests here and nowhere else
+#   RELEASE_ID         the active data release; only /tiles/<RELEASE_ID>/... reaches pg_tileserv
+#   CLOUDFLARED_IP     the only peer whose CF-Connecting-IP header is believed
+{
+	admin off
+	auto_https off
+	servers {
+		# Visitors' real address arrives in CF-Connecting-IP, set by Cloudflare's edge and passed on
+		# by cloudflared. Believe it ONLY from cloudflared's fixed address; from anyone else
+		# {client_ip} is the TCP peer.
+		trusted_proxies static {$CLOUDFLARED_IP}/32
+		client_ip_headers CF-Connecting-IP
+		trusted_proxies_strict
+	}
+	# No access log: request URLs carry search terms (?q=) and precise coordinates (lat/lng).
+}
+
+:80 {
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# ---- API ---------------------------------------------------------------------------------
+	# Pins are off in the demo: 404 for every method, export included (the API also refuses them).
+	@pins path /api/v1/pins /api/v1/pins/*
+	handle @pins {
+		header Cache-Control "no-store"
+		respond 404
+	}
+
+	# Only the read endpoints the demo uses, GET only.
+	@api_allowed {
+		method GET HEAD
+		path /api/v1/health /api/v1/meta /api/v1/entitlements /api/v1/assessment /api/v1/geocode
+	}
+	handle @api_allowed {
+		# The browser bundle carries no key. Overwrite whatever the client sent with the backend key.
+		request_header X-Api-Key {$ORESCOUT_API_KEY}
+		request_header -CF-Connecting-IP
+		reverse_proxy api:8080 {
+			# Exactly one hop: the visitor's address as Caddy resolved it. A client-supplied
+			# X-Forwarded-For is replaced, never appended to.
+			header_up X-Forwarded-For {client_ip}
+			header_up -X-Real-IP
+		}
+	}
+	handle /api/* {
+		header Cache-Control "no-store"
+		respond 404
+	}
+
+	# ---- Tiles -------------------------------------------------------------------------------
+	# Only /tiles/<active release>/tiles.<allow-listed layer>/<z 0-14>/<x>/<y>.pbf, GET, no query
+	# string. Everything else under /tiles (the catalog index.json, previews, other releases) is 404.
+	# Layers mirror db/03_tile_publication.sql.
+	@tiles_static {
+		method GET HEAD
+		path_regexp ^/tiles/{$RELEASE_ID}/tiles\.(legality_display|legality_display_lowzoom|legality_polygons|legality_lowzoom|waterways|mrds|prospectivity|access)/([0-9]|1[0-4])/[0-9]{1,5}/[0-9]{1,5}\.pbf$
+		expression {query} == ""
+	}
+	@tiles_claims {
+		method GET HEAD
+		path_regexp ^/tiles/{$RELEASE_ID}/tiles\.claims_polygons/([0-9]|1[0-4])/[0-9]{1,5}/[0-9]{1,5}\.pbf$
+		expression {query} == ""
+	}
+	handle @tiles_static {
+		uri strip_prefix /tiles/{$RELEASE_ID}
+		reverse_proxy pg_tileserv:7800 {
+			# Versioned URL: a day at the edge is safe; a new release gets a new URL.
+			@ok status 200
+			handle_response @ok {
+				header Cache-Control "public, max-age=86400"
+				copy_response
+			}
+			header_down Cache-Control "no-store"
+		}
+	}
+	handle @tiles_claims {
+		uri strip_prefix /tiles/{$RELEASE_ID}
+		reverse_proxy pg_tileserv:7800 {
+			@ok status 200
+			handle_response @ok {
+				header Cache-Control "public, max-age=3600"
+				copy_response
+			}
+			header_down Cache-Control "no-store"
+		}
+	}
+	handle /tiles/* {
+		header Cache-Control "no-store"
+		respond 404
+	}
+
+	# ---- Web app -----------------------------------------------------------------------------
+	handle {
+		root * /srv/www
+		# Content-hashed bundles never change under the same name.
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		# HTML is revalidated so a new release is picked up immediately.
+		@html path / /index.html
+		header @html Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

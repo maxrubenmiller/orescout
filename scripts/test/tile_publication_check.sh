@@ -8,6 +8,10 @@
 #
 # Usage:  ./scripts/test/tile_publication_check.sh [tileserv_index_url]
 #   The optional URL (default http://localhost:7800/index.json) is also checked if reachable.
+#   env PSQL       psql command for the target DB (default: this repo's dev compose stack)
+#   env INDEX_CMD  command that prints the target pg_tileserv index.json instead of curl-ing the URL
+#                  (deploy/vm probes from inside the private network; no port is ever exposed)
+#   env STRICT=1   an unreachable index is a FAILURE, not a skip (release gates use this)
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -63,13 +67,20 @@ pub_tables=$(q "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = 
   && ok "PUBLIC has no privilege on schema public" || bad "PUBLIC still has a privilege on schema public"
 
 echo "== C. pg_tileserv's published layer list (if reachable) =="
-if idx=$(curl -q -sf --max-time 5 "$INDEX_URL"); then
+if [ -n "${INDEX_CMD:-}" ]; then
+  idx=$(eval "$INDEX_CMD"); idx_rc=$?
+else
+  idx=$(curl -q -sf --max-time 5 "$INDEX_URL"); idx_rc=$?
+fi
+if [ "$idx_rc" -eq 0 ] && [ -n "$idx" ]; then
   layers=$(printf '%s' "$idx" | python3 -c 'import json,sys; print("\n".join(sorted(json.load(sys.stdin))))')
   expected=$(printf '%s\n' "$allow" | sed 's/^/tiles./')
   # Only allow-listed tables that exist can appear.
   expected=$(comm -12 <(printf '%s\n' "$expected") <(printf '%s\n' "$existing" | sed 's/^/tiles./'))
   [ "$layers" = "$expected" ] && ok "index.json lists exactly the allow-listed layers" \
     || bad "index.json layers differ: got [$(echo $layers)] want [$(echo $expected)]"
+elif [ "${STRICT:-0}" = "1" ]; then
+  bad "pg_tileserv index not reachable (${INDEX_CMD:-$INDEX_URL}) and STRICT=1"
 else
   echo "  · skipped: $INDEX_URL not reachable"
 fi

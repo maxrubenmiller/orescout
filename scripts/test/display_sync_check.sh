@@ -19,7 +19,9 @@ cd "$(dirname "$0")/.."
 
 # ON_ERROR_STOP + an exit-status check on every query: a failed or empty query is a
 # BROKEN gate, never a pass. Before this, a missing table or an unreachable DB read as "clean".
-PSQL="docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp"
+# PSQL may be overridden to target another stack (deploy/vm/rehearse.sh); it must include
+# -v ON_ERROR_STOP=1.
+PSQL="${PSQL:-docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d miningapp}"
 N="${1:-2000}"
 broken() { echo "✗ display sync BROKEN: $*" >&2; exit 2; }
 pass=0; fail=0
