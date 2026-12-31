@@ -239,8 +239,13 @@ function DataVintage() {
  * results are cached for up to an hour).
  */
 function ClaimsSnapshotNote() {
-  const { data: meta } = useMeta();
-  if (!meta) return null;
+  const { data: meta, isError } = useMeta();
+  if (!meta) {
+    // Snapshot mode keeps the overlay off until a valid date has loaded (claimsOverlayAllowed).
+    return isError
+      ? <p className="hint warn">Claims overlay unavailable: its snapshot date could not be loaded. Clicking a point still checks BLM.</p>
+      : null;
+  }
   const claims = parseClaimsAsOf(meta.claimsAsOf);
   if (!claims) {
     return <p className="hint warn">Claims overlay unavailable: its snapshot date is unknown. Clicking a point still checks BLM live.</p>;
@@ -248,7 +253,7 @@ function ClaimsSnapshotNote() {
   return (
     <p className="hint">
       Overlay is a snapshot from {formatDate(claims)}, not live. Clicking a point checks BLM&apos;s
-      claim records live (results may be up to an hour old).
+      claim records separately (successful checks are reused for up to an hour).
     </p>
   );
 }

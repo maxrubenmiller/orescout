@@ -26,10 +26,12 @@ export default function AboutPanel() {
             </p>
             <h3>What this demo does with your data</h3>
             <ul>
-              <li>No accounts and no saved locations: nothing you click is stored by OreScout.</li>
+              <li>OreScout does not require an account or save personal map locations in this
+                demonstration.</li>
+              <li>Search and assessment requests may be temporarily cached to improve performance.</li>
+              <li>Infrastructure providers may process technical request information for security and
+                reliability.</li>
               <li>Your browser remembers that you accepted the notice (local storage, on your device only).</li>
-              <li>Like any website, the hosting provider and server keep standard request logs (IP address,
-                time, page requested) for security and reliability.</li>
               <li>Place searches are sent to Geoapify. Map clicks are checked against BLM&apos;s public
                 claim records. Map imagery is loaded from its providers (see the map attribution).</li>
             </ul>

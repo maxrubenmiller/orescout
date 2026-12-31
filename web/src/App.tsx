@@ -7,6 +7,7 @@ import AckModal from './components/AckModal';
 import PanelToggleIcon from './components/PanelToggleIcon';
 import AboutPanel from './components/AboutPanel';
 import ReleaseBanner from './components/ReleaseBanner';
+import FirstClickHint from './components/FirstClickHint';
 
 export default function App() {
   const toggleLeft = useUI((s) => s.toggleLeftPanel);
@@ -33,6 +34,7 @@ export default function App() {
           <MapView />
           <AssessmentPanel />
         </div>
+        <FirstClickHint />
       </div>
     </>
   );

@@ -32,9 +32,13 @@ docker inspect "$PG_CONTAINER" >/dev/null 2>&1 || die "container $PG_CONTAINER i
   || die "uncommitted changes under src/ web/ db/ deploy/: export from a clean, committed tree"
 
 # ---- Refuse to export a database that is mid-rebuild ----------------------------------------------
-for l in "${TMPDIR:-/tmp}"/orescout_refresh_*.lock; do
-  [ -e "$l" ] && die "an ETL refresh is running (lock $l). Export when it has finished."
-done
+no_refresh_lock() {
+  for l in "${TMPDIR:-/tmp}"/orescout_refresh_*.lock; do
+    [ -e "$l" ] && die "an ETL refresh is ${1:-running} (lock $l). Export when it has finished."
+  done
+  return 0
+}
+no_refresh_lock
 leftovers=$(psqlq "SELECT string_agg(relname, ' ') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                    WHERE n.nspname='tiles' AND (relname LIKE '%\_new' OR relname LIKE '%\_old')")
 [ -z "$leftovers" ] || die "temporary tables present in tiles (a rebuild in progress or interrupted): $leftovers"
@@ -54,6 +58,18 @@ TMP="$OUTROOT/.export-$$"
 mkdir -p "$TMP"
 trap 'rm -rf "$TMP"' EXIT
 
+# The dump is one consistent snapshot, but the manifest's counts and metadata are read with
+# separate queries. Read them BEFORE and AFTER the dump: if anything changed in between (a refresh
+# started), the manifest might not describe the dump, so abort instead of publishing it.
+fingerprint() {
+  local c=""
+  for t in $TABLES; do c+="\"tiles.$t\": $(psqlq "SELECT count(*) FROM tiles.$t"), "; done
+  for t in $META_TABLES; do c+="\"public.$t\": $(psqlq "SELECT count(*) FROM public.$t"), "; done
+  printf '%s\n%s\n' "{${c%, }}" "$(psqlq "SELECT json_object_agg(key, value ORDER BY key) FROM public.meta")"
+}
+echo "Recording row counts and metadata before the dump…"
+before=$(fingerprint)
+
 targs=""; for t in $TABLES; do targs+=" -t tiles.$t"; done
 for t in $META_TABLES; do targs+=" -t public.$t"; done
 echo "Dumping $(echo $TABLES | wc -w | tr -d ' ') serving tables + metadata from $PG_CONTAINER (this takes a while)…"
@@ -62,13 +78,13 @@ docker exec "$PG_CONTAINER" pg_dump -U postgres -d miningapp -Fc -Z 6 --no-owner
 DUMP_SHA=$(sha256 "$TMP/seed.dump")
 RELEASE_ID="r${GIT_SHA:0:8}-${DUMP_SHA:0:8}"
 
-# Row counts from the same database (the dump is a snapshot; nothing writes to these during export
-# because no refresh lock was held, checked above).
-counts=""
-for t in $TABLES; do counts+="\"tiles.$t\": $(psqlq "SELECT count(*) FROM tiles.$t"), "; done
-for t in $META_TABLES; do counts+="\"public.$t\": $(psqlq "SELECT count(*) FROM public.$t"), "; done
-counts="{${counts%, }}"
-metajson=$(psqlq "SELECT json_object_agg(key, value) FROM public.meta")
+echo "Re-checking row counts and metadata after the dump…"
+no_refresh_lock "running now (it started during the export)"
+after=$(fingerprint)
+[ "$before" = "$after" ] \
+  || die "row counts or public.meta changed while dumping (a refresh started?): the manifest would not match the dump. Nothing was published; export again when the database is quiet."
+counts=$(printf '%s\n' "$after" | sed -n 1p)
+metajson=$(printf '%s\n' "$after" | sed -n 2p)
 
 OUT="$OUTROOT/$RELEASE_ID"
 mkdir -p "$OUT"

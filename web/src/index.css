@@ -267,6 +267,11 @@ a { color: #2563eb; }
   background: #fff; border: 1px solid #d0d7de; border-radius: 10px; padding: 8px 12px;
   box-shadow: 0 4px 12px rgba(0,0,0,0.15); display: flex; gap: 10px; align-items: center; font-size: 14px;
 }
+.first-click-hint {
+  position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); z-index: 80;
+  background: rgba(17,24,39,0.85); color: #fff; border-radius: 999px; padding: 8px 16px;
+  font-size: 14px; pointer-events: none; white-space: nowrap;
+}
 .modal h2 { margin-top: 0; }
 .modal ul { font-size: 14px; line-height: 1.5; }
 

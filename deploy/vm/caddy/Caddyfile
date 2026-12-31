@@ -100,6 +100,18 @@
 		respond 404
 	}
 
+	# Coordinate bounds: the regexes above only bound the digit count. pg_tileserv itself rejects an
+	# x/y outside the 2^z grid with 400, which header_down marks no-store (rehearse.sh checks it).
+
+	# ---- Errors made by the gateway itself ---------------------------------------------------
+	# e.g. 502 when pg_tileserv or the API is down. reverse_proxy's header_down only covers
+	# responses that came from upstream, so mark these explicitly: Cloudflare must never cache an
+	# outage.
+	handle_errors {
+		header Cache-Control "no-store"
+		respond "{err.status_code} {err.status_text}" {err.status_code}
+	}
+
 	# ---- Web app -----------------------------------------------------------------------------
 	handle {
 		root * /srv/www

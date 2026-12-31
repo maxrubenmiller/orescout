@@ -233,6 +233,61 @@ public class DeploymentHardeningTests
     public void Budget_below_one_refuses() =>
         Assert.Throws<InvalidOperationException>(() => new GeocodeBudget(0, TimeProvider.System));
 
+    [Fact]
+    public void Budget_IsSpent_reports_without_consuming()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2027, 1, 5, 12, 0, 0, TimeSpan.Zero));
+        var budget = new GeocodeBudget(1, clock);
+        Assert.False(budget.IsSpent);
+        Assert.False(budget.IsSpent);           // asking twice takes nothing
+        Assert.True(budget.TryConsume());
+        Assert.True(budget.IsSpent);
+        clock.Now = clock.Now.AddDays(1);
+        Assert.False(budget.IsSpent);           // a new UTC day is not spent
+    }
+
+    private sealed class CountingHandler : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            { Content = new StringContent("{\"results\":[]}") });
+        }
+    }
+
+    private static GeoapifyGeocoder Geoapify(CountingHandler handler, GeocodeBudget budget) => new(
+        new HttpClient(handler) { BaseAddress = new Uri("https://geoapify.invalid") },
+        new GeocodeCache(1000),
+        new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(),
+        new GeoapifyKey("test-key"), budget,
+        Microsoft.Extensions.Logging.Abstractions.NullLogger<GeoapifyGeocoder>.Instance);
+
+    [Fact]
+    public async Task A_cancelled_search_does_not_use_the_budget()
+    {
+        var budget = new GeocodeBudget(1, TimeProvider.System);
+        var handler = new CountingHandler();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Geoapify(handler, budget).SearchAsync("budget-cancel-test", cts.Token));
+        Assert.Equal(0, handler.Calls);
+        Assert.False(budget.IsSpent);           // still available for a real search
+    }
+
+    [Fact]
+    public async Task A_spent_budget_never_reaches_the_provider()
+    {
+        var budget = new GeocodeBudget(1, TimeProvider.System);
+        var handler = new CountingHandler();
+        var geocoder = Geoapify(handler, budget);
+        await geocoder.SearchAsync("budget-spend-test-one", CancellationToken.None);
+        Assert.Equal(1, handler.Calls);
+        await Assert.ThrowsAsync<GeocodeBudgetExhaustedException>(() => geocoder.SearchAsync("budget-spend-test-two", CancellationToken.None));
+        Assert.Equal(1, handler.Calls);
+    }
+
     private sealed class SpentGeocoder : IGeocoder
     {
         public Task<GeocodeResponse> SearchAsync(string query, CancellationToken ct) =>

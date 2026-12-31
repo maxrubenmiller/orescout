@@ -13,10 +13,24 @@ function noindex(enabled: boolean): Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), noindex(loadEnv(mode, process.cwd(), 'VITE_').VITE_NOINDEX === 'true')],
+// VITE_APP_REVISION (deploy/vm) stamps the app commit into the page so an operator can check which
+// frontend build is live (rollback verification). Not shown to visitors.
+function revision(rev: string | undefined): Plugin {
+  return {
+    name: 'orescout-revision',
+    transformIndexHtml: (html) => rev
+      ? html.replace('<head>', `<head>\n    <meta name="orescout-revision" content="${rev.replace(/[^0-9a-zA-Z._-]/g, '')}" />`)
+      : html,
+  }
+}
+
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  return {
+  plugins: [react(), noindex(env.VITE_NOINDEX === 'true'), revision(env.VITE_APP_REVISION)],
   // The prospectivity per-commodity strings live in the repo-root config/ (shared with the ETL).
   // Let the dev server read exactly that folder plus web/ itself — not the whole repo, which
   // holds appsettings, scripts and other files the browser has no business fetching.
   server: { fs: { allow: ['.', '../config'] } },
-}))
+  }
+})

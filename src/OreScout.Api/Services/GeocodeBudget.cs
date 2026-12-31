@@ -5,6 +5,10 @@ namespace OreScout.Api.Services;
 /// provider's plan allowance so a busy day or a scripted client cannot exhaust the credits. The day
 /// is UTC. In-memory and per-process: correct for the single-instance deployment (deploy/vm). With
 /// more than one API instance each would get its own budget (same caveat as the caches, PR-1).
+/// The count also resets when the API restarts or is redeployed, so on a day with restarts the
+/// real upstream total can exceed the configured limit: it is a guard against runaway use, not an
+/// exact meter. The provider's own quota and spending controls remain the hard limit
+/// (deploy/vm/README.md, monthly routine).
 /// When it is spent, /geocode answers 503 geocode_budget_exhausted; the map and assessments are
 /// unaffected.
 /// </summary>
@@ -26,6 +30,20 @@ public sealed class GeocodeBudget
     }
 
     public int DailyLimit => _dailyLimit;
+
+    /// <summary>
+    /// True when today's budget is already spent. A cheap pre-check so a spent budget fails fast
+    /// instead of queueing; it does not take anything (call <see cref="TryConsume"/> for that,
+    /// immediately before the upstream request).
+    /// </summary>
+    public bool IsSpent
+    {
+        get
+        {
+            lock (_gate)
+                return Today() == _day && _used >= _dailyLimit;
+        }
+    }
 
     /// <summary>Takes one upstream call from today's budget; false when it is spent.</summary>
     public bool TryConsume()

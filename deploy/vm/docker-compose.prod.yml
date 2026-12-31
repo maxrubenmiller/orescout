@@ -75,11 +75,15 @@ services:
       postgres: { condition: service_healthy }
 
   caddy:
-    image: orescout/web:${RELEASE_ID:?set RELEASE_ID in .env}
+    # Tagged by BOTH app revision and data release: a new app commit on the same data gets a new
+    # tag, so the previous frontend image keeps its name and stays available for rollback (and
+    # `docker image prune`, which only removes untagged images, never deletes it).
+    image: orescout/web:${APP_REVISION:?set APP_REVISION (git SHA) in .env}-${RELEASE_ID:?set RELEASE_ID in .env}
     build:
       context: ../..
       dockerfile: deploy/vm/caddy/Dockerfile
       args:
+        APP_REVISION: ${APP_REVISION}
         RELEASE_ID: ${RELEASE_ID}
         PUBLIC_ORIGIN: ${PUBLIC_ORIGIN}
         VITE_ESRI_API_KEY: ${VITE_ESRI_API_KEY:-}
