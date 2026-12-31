@@ -22,7 +22,8 @@ public interface IGeocoder
 /// Nominatim. Upstream failures propagate as HttpRequestException / timeout; the /geocode
 /// endpoint maps them to 503 geocode_unavailable.
 /// </summary>
-public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg, ILogger<NominatimGeocoder> log) : IGeocoder
+public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfiguration cfg, GeocodeBudget budget,
+    ILogger<NominatimGeocoder> log) : IGeocoder
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly TimeSpan MinUpstreamInterval = TimeSpan.FromSeconds(1);
@@ -72,6 +73,10 @@ public class NominatimGeocoder(HttpClient http, GeocodeCache cache, IConfigurati
 
     private async Task<GeocodeResponse> SearchUpstreamAsync(string query, CancellationToken ct)
     {
+        // Global daily cap (GeocodeBudget); checked before the spacing gate so a spent budget
+        // never queues.
+        if (!budget.TryConsume())
+            throw new GeocodeBudgetExhaustedException();
         await UpstreamGate.WaitAsync(ct);
         try
         {

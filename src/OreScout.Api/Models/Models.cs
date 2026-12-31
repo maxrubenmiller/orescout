@@ -103,7 +103,10 @@ public record GeocodeResponse(List<GeocodeResult> Results, string? Attribution =
 /// </summary>
 public record MetaResponse(
     string? PadUsVersion, string? PadUsDate, string? SmaDate, string? ClaimsAsOf,
-    string[] SupportedStates, List<DataSourceInfo> DataSources, bool RegionGateActive);
+    string[] SupportedStates, List<DataSourceInfo> DataSources, bool RegionGateActive,
+    // Data release this database was seeded with (deploy/vm/seed.sh writes public.meta.release_id);
+    // the web app compares it with its own build to prompt stale tabs to reload. Null locally.
+    string? ReleaseId = null);
 
 /// <summary>
 /// One row of the freshness registry (public.data_sources; docs/DATA_REFRESH_PLAN.md). Additive:

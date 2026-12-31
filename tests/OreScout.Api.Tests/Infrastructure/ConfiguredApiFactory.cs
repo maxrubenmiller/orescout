@@ -11,7 +11,8 @@ namespace OreScout.Api.Tests.Infrastructure;
 /// startup guards and configurable limits. Settings are applied after the safe defaults, so a test
 /// can override any of them (an empty string models a set-but-blank environment variable).
 /// </summary>
-public sealed class ConfiguredApiFactory(string environment, IReadOnlyDictionary<string, string?> settings)
+public sealed class ConfiguredApiFactory(string environment, IReadOnlyDictionary<string, string?> settings,
+    Action<IServiceCollection>? configureServices = null)
     : WebApplicationFactory<Program>
 {
     public FakeAssessmentService Assessment { get; } = new();
@@ -30,6 +31,7 @@ public sealed class ConfiguredApiFactory(string environment, IReadOnlyDictionary
         {
             services.RemoveAll<IAssessmentService>();
             services.AddSingleton<IAssessmentService>(Assessment);
+            configureServices?.Invoke(services);
         });
     }
 

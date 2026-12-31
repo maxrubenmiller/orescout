@@ -8,8 +8,9 @@ using OreScout.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connString = builder.Configuration.GetConnectionString("Postgres")
-    ?? throw new InvalidOperationException("ConnectionStrings:Postgres is not configured.");
+// Outside Development: refuses the postgres owner account, a blank password and the committed
+// development passwords (StartupSettings.ResolveConnectionString).
+var connString = StartupSettings.ResolveConnectionString(builder.Configuration, builder.Environment);
 
 // Fail-loud guards: outside Development the API refuses to start with the
 // committed default key, a set-but-blank ORESCOUT_API_KEY, a missing Geoapify key, or (when the
@@ -17,6 +18,8 @@ var connString = builder.Configuration.GetConnectionString("Postgres")
 var apiKey = StartupSettings.ResolveApiKey(builder.Configuration, builder.Environment);
 var geocoder = StartupSettings.ResolveGeocoder(builder.Configuration, builder.Environment);
 builder.Services.AddSingleton(new ApiKeySetting(apiKey));
+var pinsEnabled = StartupSettings.ResolvePinsEnabled(builder.Configuration, builder.Environment);
+var trustedProxies = builder.AddOreScoutForwardedHeaders();
 
 // Request body cap: the largest legitimate body is a pin (200-char title +
 // 4000-char notes), so the 30 MB Kestrel default only helps an attacker.
@@ -46,6 +49,9 @@ builder.Services.AddSingleton<OreScout.Api.Entitlements.IEntitlementService,
 // size-bounded and separate — see Services/BoundedCaches.cs.
 builder.Services.AddSingleton(new GeocodeCache(
     builder.Configuration.GetValue<long?>("Caching:GeocodeMaxEntries") ?? 10_000));
+// Global daily cap on upstream place searches (cache hits are free), under the provider's plan.
+builder.Services.AddSingleton(new GeocodeBudget(
+    builder.Configuration.GetValue<int?>("Geocoder:DailyUpstreamBudget") ?? 2500, TimeProvider.System));
 builder.Services.AddSingleton(new ClaimsCache(
     builder.Configuration.GetValue<long?>("Caching:ClaimsMaxEntries") ?? 20_000));
 
@@ -96,6 +102,8 @@ if (geocoder.FellBack)
         "Set {EnvVar} to use Geoapify.", StartupSettings.GeoapifyKeyEnvVar);
 else
     app.Logger.LogInformation("Place search provider: {Provider}", geocoder.Provider);
+if (!pinsEnabled)
+    app.Logger.LogInformation("Pins are disabled (Features:Pins); every /api/v1/pins route returns 404.");
 
 // ---- Pipeline --------------------------------------------------------------
 if (app.Environment.IsDevelopment())
@@ -104,13 +112,28 @@ if (app.Environment.IsDevelopment())
 // Order: CORS outermost so its headers are applied even on the error response the handler writes
 // (the frontend is cross-origin and must be able to read the 503 body). The exception handler then
 // wraps the API-key middleware + all endpoints.
+// Behind the gateway the real client address arrives in X-Forwarded-For. Applied first so the rate
+// limiter partitions by client, and only when the request comes from a configured trusted proxy.
+if (trustedProxies)
+    app.UseForwardedHeaders();
 app.UseCors();
+// API responses are per-request and never shared-cacheable (errors included).
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.OnStarting(() =>
+    {
+        if (ctx.Request.Path.StartsWithSegments("/api"))
+            ctx.Response.Headers.CacheControl = "no-store";
+        return Task.CompletedTask;
+    });
+    await next();
+});
 app.UseExceptionHandler();
 // Rate limiting runs before the key check so unauthenticated floods are limited too.
 if (rateLimited)
     app.UseRateLimiter();
 app.UseMiddleware<ApiKeyMiddleware>();
 
-app.MapApiV1();
+app.MapApiV1(pinsEnabled);
 
 app.Run();
