@@ -24,7 +24,9 @@ Nothing listens on the VM's public address except SSH from your IP. The demo goe
 | `seed.sh` | **Server.** Seeds a freshly initialised database and verifies it. |
 | `probe.sh`, `systemd/` | 5-minute internal probe → Healthchecks.io. |
 | `warm.sh` | Warms Cloudflare's cache for the opening view after a deploy. |
-| `rehearse.sh` | **Laptop.** Full local rehearsal + release gates, isolated from the dev stack. |
+| `verify_release.sh` | **Server and laptop.** Read-only release checks against an explicitly named stack. Run before the tunnel starts and after every deploy or rollback. |
+| `lib/mvt_check.py` | Decodes a vector tile (used by the checks and the probe). |
+| `rehearse.sh` | **Laptop.** Full local rehearsal: `verify_release.sh` plus failure simulations and a rollback drill, isolated from the dev stack. |
 
 Conventions: run commands from `/opt/orescout/deploy/vm` as the `orescout` user. The alias saves
 typing:
@@ -43,6 +45,9 @@ alias dcp='docker compose -f docker-compose.prod.yml'
   `POSTGRES_PASSWORD`, `ORESCOUT_APP_DB_PASSWORD`, `TILESERV_DB_PASSWORD` (`openssl rand -hex 32`),
   `ORESCOUT_API_KEY` (`openssl rand -base64 36`), the Geoapify key, and later the tunnel token.
 - Optional: Esri ArcGIS Location Platform key (basemap privilege only, referrer = your domain).
+- Geoapify: set usage alerts or a hard quota in the provider account. The API's own daily budget
+  is a guard, not a meter (it restarts at zero after a restart).
+- The server needs `python3` and `curl` for the checks (both ship with Ubuntu Server).
 
 ## 2. Produce the seed (laptop)
 
@@ -58,7 +63,7 @@ Rehearse it locally before anything goes to the server:
 
 ```bash
 ./deploy/vm/rehearse.sh up backups/seed/<release-id>
-./deploy/vm/rehearse.sh check       # every gate must pass
+./deploy/vm/rehearse.sh check       # every gate must pass (includes verify_release.sh)
 ./deploy/vm/rehearse.sh down        # deletes the rehearsal volume (asks first)
 ```
 
@@ -109,36 +114,65 @@ Reconnect as `orescout` before continuing. Check that `ssh root@…` is refused.
 
 ## 5. First deploy
 
+The order matters. Nothing is public until step 6, and step 6 happens only after step 5 passes.
+
+| Step | What | Where |
+|---|---|---|
+| 1 | Build the production images | `dcp build` |
+| 2 | Initialise PostgreSQL on a new volume | `dcp up -d postgres` |
+| 3 | Restore and verify the seed | `./seed.sh` |
+| 4 | Start the internal services (no tunnel) | `dcp up -d pg_tileserv api caddy` |
+| 5 | Production-safe verification | `./verify_release.sh …` must end `0 failed` |
+| 6 | Start Cloudflare Tunnel (**the site is now public**) | `dcp --profile public up -d cloudflared` |
+| 7 | Public checks: Cloudflare, browser, phone, performance | the launch checklist below |
+| 8 | Share the link | only when every box below is ticked |
+
 ```bash
 git clone https://github.com/maxrubenmiller/orescout.git /opt/orescout
 cd /opt/orescout && git checkout <merged commit SHA>
 cd deploy/vm
 cp .env.example .env && chmod 600 .env
-nano .env        # YOU type every value. APP_REVISION = the commit; RELEASE_ID = from release.env
+nano .env        # YOU type every value. APP_REVISION = git rev-parse --short=12 HEAD; RELEASE_ID = from release.env
 ```
 
 > **Before starting anything, check you have set these real values yourself:**
 > the **Geoapify key**, the **API key** (`ORESCOUT_API_KEY`) and the **app DB password**
-> (`ORESCOUT_APP_DB_PASSWORD`), plus `POSTGRES_PASSWORD`, `TILESERV_DB_PASSWORD`, `PUBLIC_ORIGIN`
-> and `TUNNEL_TOKEN`. The API refuses to start in Production with a missing key, the dev key, the
-> `postgres` account or a development database password.
+> (`ORESCOUT_APP_DB_PASSWORD`), plus `POSTGRES_PASSWORD`, `TILESERV_DB_PASSWORD`, `PUBLIC_ORIGIN`,
+> `TUNNEL_TOKEN` and (optional) the Esri map key `VITE_ESRI_API_KEY`. The API refuses to start in
+> Production with a missing key, the dev key, the `postgres` account or a development database
+> password.
 
 ```bash
-dcp build                                    # api + gateway images for this commit/release
+# 1-2
+dcp build                                    # orescout/api:<APP_REVISION>, orescout/web:<APP_REVISION>-<RELEASE_ID>
 dcp up -d postgres                           # first boot runs db/01..03 on a NEW volume
-# fetch the seed from B2 into ~/seed/<release-id>/ (seed.dump + manifest.json), then:
+# 3: fetch the seed from B2 into ~/seed/<release-id>/ (seed.dump + manifest.json), then:
 ./seed.sh ~/seed/<release-id>                # verifies, rotates role passwords, migrates, restores, checks
+# 4
 dcp up -d pg_tileserv api caddy              # internal only, nothing public yet
 dcp ps                                       # all healthy
-dcp exec -T caddy wget -qO- http://127.0.0.1/api/v1/health      # checks.postgis + checks.tileserv = ok
-dcp exec -T caddy sh -c 'wget -S -qO- http://127.0.0.1/api/v1/pins 2>&1 | grep HTTP/'   # 404
+# 5
+./verify_release.sh --project orescout-prod --env-file .env \
+    --manifest ~/seed/<release-id>/manifest.json --base http://172.30.10.3
 ```
 
-When those pass, **go public:**
+`verify_release.sh` is read-only and stops nothing. It refuses to run unless the named project's
+database is on the `.env` release, so it can't test the wrong stack. It reaches the gateway at its
+fixed private address (`172.30.10.3`), so no port is opened. It checks: the target and release
+identity (database, `/meta`, the running image tags and the page's revision tag), every seeded table
+against the manifest, the claims snapshot date, Postgres and pg_tileserv health, the 52 Tier-B
+golden coordinates through the gateway, display sync, strict tile publication (internal catalog
+included), a known tile decoded as a real vector tile, tile cache headers and the tile allow-list,
+pins blocked at the gateway and in the API, the API surface, the web headers, and that no
+container publishes a host port. The failure simulations (BLM down, tile server down, rate-limit
+exhaustion) stay in `rehearse.sh` and never run on the server.
+
+When it ends `0 failed`, **go public:**
 
 ```bash
+# 6
 dcp --profile public up -d cloudflared       # the site is live as soon as this connects
-./warm.sh                                    # fill the cache for the opening view
+./warm.sh                                    # fill the cache for the opening view (Nevada, z5-7)
 ```
 
 Install the probe (fill `HEALTHCHECK_PING_URL` in `.env` first):
@@ -149,7 +183,55 @@ sudo systemctl daemon-reload && sudo systemctl enable --now orescout-probe.timer
 ./probe.sh                                   # prints "ok: …" and pings Healthchecks.io
 ```
 
-Then work through the go/no-go list in `docs/planning/HOSTING_SPEC.md` §8 before sharing the link.
+Then work through the launch checklist (step 7) before sharing the link (step 8).
+
+## Launch checklist (go / no-go)
+
+Every box ticked before the URL goes to anyone. Copy it into the release log notes.
+
+**Release (step 5)**
+- [ ] `verify_release.sh` ends `0 failed` on the server. *(A false GREEN in public is the worst outcome.)*
+- [ ] The release log below has the date, `APP_REVISION`, `RELEASE_ID` and the seed's B2 path.
+
+**Public edge (after step 6)**
+- [ ] `https://orescout.dev/api/v1/pins` returns 404. The browser's network tab shows no pin requests.
+- [ ] `https://orescout.dev/tiles/index.json` returns 404.
+- [ ] Origin closed: from outside, the VM's IP refuses 80, 443, 5432 and 7800. Only SSH from your IP answers.
+- [ ] Rate limits: two networks (home Wi-Fi and a phone hotspot) get separate limits. A forged
+      `X-Forwarded-For` doesn't change your limit.
+- [ ] Caching: a repeated tile request shows `cf-cache-status: HIT`. API responses show `BYPASS` or `DYNAMIC`.
+- [ ] Headers: the page has the `noindex` meta tag and responses carry `X-Robots-Tag`.
+
+**Browser (desktop)**
+- [ ] A known restricted point and a known open point show the right verdict on the live map.
+- [ ] Pan, zoom, search and overlays work. The app is still usable when search is unavailable.
+- [ ] Acknowledgement notice, About panel, map attribution and the "Click the map" hint are shown.
+- [ ] Claims overlay: shows "snapshot from <date>, not live". No age warning in snapshot mode.
+
+**First visit (recruiter view)**
+- [ ] Opening view: Nevada overview (−117°, 39°, zoom 6). Desktop screenshot saved.
+- [ ] Speed: five fresh-browser visits at 1366 × 768 on the same connection, measured from navigation
+      to a basemap with the default legality overlay drawn and ready for a click (a screen
+      recording or browser trace; a page-load event or blank basemap doesn't count). Record:
+      - cold load (first visit, before warming) and cached load (after `./warm.sh`);
+      - all five times and the median, against the **3 s median** target;
+      - the time to a usable map, the initial tile requests and their `cf-cache-status`;
+      - the acknowledgement notice's delay, separately;
+      - the slowest requests and any remaining bottleneck.
+      A miss means reviewing the slowest requests before adding infrastructure. A blank or failed
+      overlay blocks release.
+
+**Phone**
+- [ ] On one portrait phone: open the link, clear the notice, see the map, tap a point, read and
+      close the verdict.
+
+**Monitoring and recovery**
+- [ ] UptimeRobot checks the site. Healthchecks.io receives the probe's pings, and a simulated
+      failure (`dcp stop pg_tileserv`, wait for the alert, `dcp start pg_tileserv`) reaches you.
+- [ ] Geoapify dashboard: usage alerts or a hard quota set in the provider account (the API's own
+      daily budget resets on restart, so it is a guard, not a meter).
+- [ ] Provider backups enabled. The seed and manifest are in B2. The restore drill has been done once.
+- [ ] Rollback is possible: the previous release's images are still present (`docker images orescout/*`).
 
 ## 6. Day-2 operations
 
@@ -158,12 +240,39 @@ Then work through the go/no-go list in `docs/planning/HOSTING_SPEC.md` §8 befor
 | Status | `dcp ps` · `dcp logs --tail=200 <service>` |
 | Restart one service | `dcp restart <service>` |
 | Take the site offline (keep everything running) | `dcp stop cloudflared` |
-| Deploy a new app commit (same data) | `git fetch && git checkout <sha>` → set `APP_REVISION` in `.env` → `dcp build && dcp up -d api caddy` |
-| Disk | `df -h /` · `docker system df` |
-| Clean up | `docker image prune` (dangling only). **Never** `docker system prune -a` or `volume prune`: they delete rollback images and the database. |
+| Deploy a new app commit (same data) | see below |
+| Disk | `df -h /` · `docker system df` · `docker images orescout/*` |
+| Clean up | `docker image prune` (untagged only). **Never** `docker system prune -a` or `volume prune`: they delete rollback images and the database. |
 
-**Rollback (app):** set `APP_REVISION` back to the previous SHA (its image is still local) and run
-`dcp up -d api caddy`. Record each release in the log below.
+**Deploy a new app commit (same data).** Images are tagged by commit: the API as
+`orescout/api:<APP_REVISION>` and the gateway (web app + Caddy) as
+`orescout/web:<APP_REVISION>-<RELEASE_ID>`. A new commit therefore never overwrites the previous
+images, and `docker image prune` never removes them.
+
+```bash
+git fetch && git checkout <new sha>
+nano .env                                    # APP_REVISION = git rev-parse --short=12 HEAD
+dcp build && dcp up -d api caddy
+./verify_release.sh --project orescout-prod --env-file .env \
+    --manifest ~/seed/<release-id>/manifest.json --base http://172.30.10.3
+```
+
+Record it in the release log.
+
+**Rollback (app).** Put the previous commit back. Nothing is rebuilt: both of its images are
+still on the server.
+
+```bash
+git checkout <previous sha>
+nano .env                                    # APP_REVISION = the previous value from the release log
+dcp up -d --no-build api caddy
+./verify_release.sh --project orescout-prod --env-file .env \
+    --manifest ~/seed/<release-id>/manifest.json --base http://172.30.10.3
+```
+
+`verify_release.sh` confirms that the API image, the gateway image and the page's revision tag
+are all back on the previous commit. `rehearse.sh rollback-drill <commit>` rehearses this whole
+sequence locally (A → B → A, then a prune).
 
 **New data release:** v1's data is a frozen snapshot. A new release means a new seed into a **new
 volume**, never an in-place reseed. The tile URLs carry the release id, so cached tiles from the old
@@ -176,8 +285,11 @@ data on the server.
 1. `sudo apt-get update && sudo apt-get -y upgrade`. Reboot if `/var/run/reboot-required` exists,
    then `dcp ps` and `./probe.sh`.
 2. Merge Dependabot image updates on GitHub, then deploy that commit (above).
-3. `docker image prune`. Check `df -h /` is under 70%.
-4. Geoapify dashboard: usage well under the daily allowance.
+3. `docker image prune`. Check `df -h /` is under 70%. Keep at least the current and previous
+   release's images. To free space, remove older ones by name (`docker rmi orescout/api:<old>`).
+4. Geoapify dashboard: usage well under the plan's allowance, alerts and quota still set. The API's
+   daily budget (`GEOCODE_DAILY_BUDGET`) is in memory and restarts at zero after a restart or
+   deploy, so the provider's limit is the real ceiling.
 5. **Restore drill:** restore the seed into a scratch container and check counts:
    ```bash
    docker run -d --name restore-drill -e POSTGRES_PASSWORD=drill postgis/postgis:16-3.4-alpine
@@ -190,6 +302,8 @@ data on the server.
 
 ## Release log
 
-| Date | APP_REVISION | RELEASE_ID | Notes |
-|---|---|---|---|
-| | | | |
+Images: `orescout/api:<APP_REVISION>` and `orescout/web:<APP_REVISION>-<RELEASE_ID>`.
+
+| Date | APP_REVISION | RELEASE_ID | Seed (B2 path) | verify_release | Notes |
+|---|---|---|---|---|---|
+| | | | | | |

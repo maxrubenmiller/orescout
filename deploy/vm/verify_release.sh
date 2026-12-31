@@ -12,7 +12,7 @@
 #       --env-file /opt/orescout/deploy/vm/.env   # its .env (APP_REVISION, RELEASE_ID, keys)
 #       --manifest ~/seed/<release-id>/manifest.json
 #       --base     http://172.30.10.3             # the gateway on the private edge network
-#      [--compose-files a.yml:b.yml]              # default: docker-compose.prod.yml beside this script
+#      [--compose-files /abs/a.yml:/abs/b.yml]    # default: docker-compose.prod.yml beside this script
 #      [--allow-port 127.0.0.1:8088]              # rehearsal only: the one published port allowed
 #
 # On the server, the host reaches the gateway's fixed address (172.30.10.3) directly, so nothing is
@@ -40,9 +40,13 @@ done
 [ -f "$ENV_FILE" ] || die "env file not found: $ENV_FILE"
 [ -f "$MANIFEST" ] || die "manifest not found: $MANIFEST"
 command -v python3 >/dev/null || die "python3 is required"
+abspath() { echo "$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; }
+ENV_FILE=$(abspath "$ENV_FILE"); MANIFEST=$(abspath "$MANIFEST")   # sub-checks run from the repo root
 
 set -a; # shellcheck disable=SC1090
 . "$ENV_FILE"; set +a
+[ -z "${COMPOSE_PROJECT_NAME:-}" ] || [ "$COMPOSE_PROJECT_NAME" = "$PROJECT" ] \
+  || die "--project $PROJECT but $ENV_FILE says COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME"
 export COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_FILE="$FILES"
 : "${APP_REVISION:?APP_REVISION missing from $ENV_FILE}" "${RELEASE_ID:?RELEASE_ID missing from $ENV_FILE}"
 : "${ORESCOUT_API_KEY:?ORESCOUT_API_KEY missing from $ENV_FILE}"
