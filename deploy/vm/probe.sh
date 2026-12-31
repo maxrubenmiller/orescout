@@ -28,10 +28,10 @@ disk=$(df --output=pcent / | tail -1 | tr -dc '0-9')
 
 if [ ${#problems[@]} -eq 0 ]; then
   echo "ok: health, tile ${bytes}B, disk ${disk}%"
-  [ -n "${HEALTHCHECK_PING_URL:-}" ] && curl -fsS -m 10 --retry 3 "$HEALTHCHECK_PING_URL" >/dev/null
+  [ -n "${HEALTHCHECK_PING_URL:-}" ] && curl -q -fsS -m 10 --retry 3 "$HEALTHCHECK_PING_URL" >/dev/null
   exit 0
 fi
 msg=$(IFS='; '; echo "${problems[*]}")
 echo "FAIL: $msg" >&2
-[ -n "${HEALTHCHECK_PING_URL:-}" ] && curl -fsS -m 10 --retry 3 --data-raw "$msg" "$HEALTHCHECK_PING_URL/fail" >/dev/null
+[ -n "${HEALTHCHECK_PING_URL:-}" ] && curl -q -fsS -m 10 --retry 3 --data-raw "$msg" "$HEALTHCHECK_PING_URL/fail" >/dev/null
 exit 1

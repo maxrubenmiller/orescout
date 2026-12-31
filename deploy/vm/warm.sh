@@ -25,7 +25,7 @@ PY
 for pass in warm verify; do
   hit=0; total=0
   for z in $ZOOMS; do for t in $(tiles_for "$z"); do for l in $LAYERS; do
-    st=$(curl -s -o /dev/null -D - "$PUBLIC_ORIGIN/tiles/$RELEASE_ID/$l/$t.pbf" | tr -d '\r' | sed -n 's/^cf-cache-status: //Ip')
+    st=$(curl -q -s -o /dev/null -D - "$PUBLIC_ORIGIN/tiles/$RELEASE_ID/$l/$t.pbf" | tr -d '\r' | sed -n 's/^cf-cache-status: //Ip')
     total=$((total+1)); [ "$st" = "HIT" ] && hit=$((hit+1))
   done; done; done
   echo "$pass: $hit/$total tiles were cache HITs"

@@ -18,6 +18,8 @@ export COMPOSE_FILE="$HERE/docker-compose.prod.yml:$HERE/docker-compose.rehearsa
 export REHEARSAL_PORT="${REHEARSAL_PORT:-8088}"
 export ENV_FILE="${TMPDIR:-/tmp}/orescout-rehearsal.env"
 BASE="http://127.0.0.1:$REHEARSAL_PORT"
+# Every curl here passes -q first: a personal ~/.curlrc with --retry would re-send on 503/429 and
+# concatenate the bodies, hiding exactly the behaviour these checks look for.
 die() { echo "✗ $*" >&2; exit 1; }
 dc() { docker compose --env-file "$ENV_FILE" "$@"; }
 
@@ -62,7 +64,7 @@ cmd_up() {
   dc up -d postgres
   ENV_FILE="$ENV_FILE" COMPOSE_FILE="$COMPOSE_FILE" "$HERE/seed.sh" "$seed_dir"
   dc up -d pg_tileserv api caddy
-  for i in $(seq 1 60); do curl -fsS "$BASE/api/v1/health" >/dev/null 2>&1 && break; sleep 2; done
+  for i in $(seq 1 60); do curl -q -fsS "$BASE/api/v1/health" >/dev/null 2>&1 && break; sleep 2; done
   identity
   echo "✓ rehearsal stack up at $BASE (cloudflared not started)"
 }
@@ -71,8 +73,8 @@ cmd_up() {
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "  ✓ $1"; }
 bad() { fail=$((fail+1)); echo "  ✗ $1"; }
-code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
-hdr()  { curl -s -D - -o /dev/null "$@" | tr -d '\r'; }
+code() { curl -q -s -o /dev/null -w '%{http_code}' "$@"; }
+hdr()  { curl -q -s -D - -o /dev/null "$@" | tr -d '\r'; }
 expect_code() { local want="$1" label="$2"; shift 2; local got; got=$(code "$@"); [ "$got" = "$want" ] && ok "$label → $got" || bad "$label → $got (want $want)"; }
 
 cmd_check() {
@@ -102,7 +104,7 @@ cmd_check() {
 
   echo; echo "== Gateway: web app =="
   expect_code 200 "GET /" "$BASE/"
-  curl -s "$BASE/" | grep -q 'name="robots" content="noindex' && ok "noindex meta tag" || bad "noindex meta tag missing"
+  curl -q -s "$BASE/" | grep -q 'name="robots" content="noindex' && ok "noindex meta tag" || bad "noindex meta tag missing"
   hdr "$BASE/" | grep -qi '^x-robots-tag: noindex' && ok "X-Robots-Tag header" || bad "X-Robots-Tag header missing"
   hdr "$BASE/" | grep -qi '^cache-control: no-cache' && ok "HTML revalidated (no-cache)" || bad "HTML cache header"
 
@@ -118,9 +120,9 @@ cmd_check() {
   expect_code 404 "POST /api/v1/assessment (method not allowed through)" -X POST "$BASE/api/v1/assessment?lat=39&lng=-117"
   expect_code 404 "GET /api/v1/openapi (unlisted path)" "$BASE/api/v1/openapi/v1.json"
   hdr "$BASE/api/v1/meta" | grep -qi '^cache-control: no-store' && ok "API responses no-store" || bad "API no-store header missing"
-  curl -s "$BASE/api/v1/meta" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("releaseId")=="'"$rid"'" else 1)' \
+  curl -q -s "$BASE/api/v1/meta" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("releaseId")=="'"$rid"'" else 1)' \
     && ok "/meta releaseId = $rid" || bad "/meta releaseId wrong"
-  curl -s "$BASE/api/v1/health" | python3 -c 'import json,sys; c=json.load(sys.stdin)["checks"]; sys.exit(0 if c["postgis"]=="ok" and c["tileserv"]=="ok" else 1)' \
+  curl -q -s "$BASE/api/v1/health" | python3 -c 'import json,sys; c=json.load(sys.stdin)["checks"]; sys.exit(0 if c["postgis"]=="ok" and c["tileserv"]=="ok" else 1)' \
     && ok "health: postgis ok, tileserv ok" || bad "health checks not ok"
 
   echo; echo "== Internal network (no ports exposed) =="
@@ -128,7 +130,7 @@ cmd_check() {
   echo "$t" | grep -q 401 && ok "API without a key from inside → 401" || bad "API without key from inside: $t"
   t=$(dc exec -T -e K="$ORESCOUT_API_KEY" caddy sh -c 'wget -S -qO- --header "X-Api-Key: $K" http://api:8080/api/v1/pins 2>&1 | grep -m1 "HTTP/"' || true)
   echo "$t" | grep -q 404 && ok "API pins with a VALID key from inside → 404" || bad "API pins with valid key: $t"
-  t=$(docker compose --env-file "$ENV_FILE" config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; print(" ".join(f"{k}:{p.get(\"published\")}" for k,v in s.items() for p in v.get("ports",[])))')
+  t=$(docker compose --env-file "$ENV_FILE" config --format json | python3 -c "import json,sys; s=json.load(sys.stdin)['services']; print(' '.join(k + ':' + str(p.get('published')) for k,v in s.items() for p in v.get('ports',[])))")
   [ "$t" = "caddy:$REHEARSAL_PORT" ] && ok "only published port: caddy on 127.0.0.1 (rehearsal override)" || bad "published ports: $t"
   t=$(docker compose --env-file "$ENV_FILE" -f "$HERE/docker-compose.prod.yml" config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]; print(sum(len(v.get("ports",[])) for v in s.values()))')
   [ "$t" = "0" ] && ok "production file publishes no ports" || bad "production file publishes $t port(s)"
@@ -147,12 +149,12 @@ cmd_check() {
 
   echo; echo "== Client addresses (rate-limit buckets) =="
   # From the host the peer is the docker gateway (untrusted): spoofed headers must not change the bucket.
-  local i c429=0
-  for i in $(seq 1 125); do
-    c=$(code -H "X-Forwarded-For: 198.51.100.$((i % 250))" -H "CF-Connecting-IP: 203.0.113.$((i % 250))" "$BASE/api/v1/entitlements")
-    [ "$c" = "429" ] && c429=$((c429+1))
-  done
-  [ "$c429" -gt 0 ] && ok "spoofed X-Forwarded-For / CF-Connecting-IP share one bucket ($c429 of 125 limited)" || bad "spoofed headers escaped the limiter"
+  # 130 requests in parallel so they land inside one fixed one-minute window (limit 120).
+  local i c429
+  c429=$(seq 1 130 | xargs -P 16 -I{} curl -q -s -o /dev/null -w '%{http_code}\n' \
+      -H "X-Forwarded-For: 198.51.100.{}" -H "CF-Connecting-IP: 203.0.113.{}" "$BASE/api/v1/entitlements" \
+    | grep -c '^429$' || true)
+  [ "$c429" -gt 0 ] && ok "spoofed X-Forwarded-For / CF-Connecting-IP share one bucket ($c429 of 130 limited)" || bad "spoofed headers escaped the limiter"
   # From cloudflared's address, CF-Connecting-IP is believed: two visitors get separate buckets.
   local net="${COMPOSE_PROJECT_NAME}_edge" a b
   a=$(docker run --rm --network "$net" --ip 172.30.10.2 --entrypoint wget caddy:2.10-alpine -S -qO- --header "CF-Connecting-IP: 203.0.113.201" http://172.30.10.3/api/v1/entitlements 2>&1 | grep -m1 HTTP/ || true)
@@ -160,21 +162,21 @@ cmd_check() {
   echo "$a" | grep -q 200 && echo "$b" | grep -q 200 && ok "visitors behind the tunnel get their own buckets (host bucket exhausted, these pass)" || bad "tunnel visitors: [$a] [$b]"
 
   echo; echo "== Degraded upstreams =="
-  t=$(curl -s "$BASE/api/v1/geocode?q=Moab" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])' 2>/dev/null || true)
-  t2=$(curl -s "$BASE/api/v1/geocode?q=Elko" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])' 2>/dev/null || true)
+  t=$(curl -q -s "$BASE/api/v1/geocode?q=Moab" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])' 2>/dev/null || true)
+  t2=$(curl -q -s "$BASE/api/v1/geocode?q=Elko" | python3 -c 'import json,sys; print(json.load(sys.stdin)["error"]["code"])' 2>/dev/null || true)
   [ "$t2" = "geocode_budget_exhausted" ] && ok "geocode budget (=1) exhausted → $t2 (first call: $t)" || bad "geocode budget: [$t] [$t2]"
   expect_code 200 "assessment still works with search exhausted" "$BASE/api/v1/assessment?lat=38.57&lng=-109.55"
   # BLM down: point the API's MLRS URL at nothing for one request.
   local ov; ov=$(mktemp); printf 'services:\n  api:\n    environment:\n      Mlrs__QueryUrl: http://127.0.0.1:9/query\n' > "$ov"
   COMPOSE_FILE="$COMPOSE_FILE:$ov" dc up -d api >/dev/null 2>&1
   for i in $(seq 1 30); do code "$BASE/api/v1/meta" | grep -q 200 && break; sleep 2; done
-  t=$(curl -s "$BASE/api/v1/assessment?lat=40.81&lng=-115.76" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("unchecked" if d.get("activeClaims") is None else "checked")' 2>/dev/null || true)
+  t=$(curl -q -s "$BASE/api/v1/assessment?lat=40.81&lng=-115.76" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("unchecked" if d.get("activeClaims") is None else "checked")' 2>/dev/null || true)
   [ "$t" = "unchecked" ] && ok "BLM down → verdict served, claims marked not checked" || bad "BLM down: $t"
   dc up -d api >/dev/null 2>&1; rm -f "$ov"
   for i in $(seq 1 30); do code "$BASE/api/v1/meta" | grep -q 200 && break; sleep 2; done
   # Tile server down: health must report it (HTTP 200 alone hides it) and tiles must fail loudly.
   dc stop pg_tileserv >/dev/null 2>&1
-  t=$(curl -s "$BASE/api/v1/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["checks"]["tileserv"])' 2>/dev/null || true)
+  t=$(curl -q -s "$BASE/api/v1/health" | python3 -c 'import json,sys; print(json.load(sys.stdin)["checks"]["tileserv"])' 2>/dev/null || true)
   [ "$t" = "down" ] && ok "tile server down → health checks.tileserv = down" || bad "tileserv down health: $t"
   c=$(code "$BASE/tiles/$rid/tiles.legality_display_lowzoom/6/12/24.pbf")
   case "$c" in *502*|*503*) ok "tile server down → tile request fails loudly ($c)";; *) bad "tile server down → $c";; esac
