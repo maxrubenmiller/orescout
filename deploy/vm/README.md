@@ -105,9 +105,14 @@ mkdir -p /home/orescout/.ssh && cp /home/ubuntu/.ssh/authorized_keys /home/oresc
 chown -R orescout:orescout /home/orescout/.ssh && chmod 700 /home/orescout/.ssh
 passwd orescout                                    # sudo password (yours, in your password manager)
 
-# SSH: keys only, no root login
-sed -i 's/^#\?PasswordAuthentication .*/PasswordAuthentication no/; s/^#\?PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
-systemctl restart ssh
+# SSH: keys only, no root login (a drop-in file wins over the image defaults)
+printf 'PasswordAuthentication no\nPermitRootLogin no\nKbdInteractiveAuthentication no\n' > /etc/ssh/sshd_config.d/99-orescout.conf
+sshd -t && systemctl restart ssh
+# KEEP this session open and test `ssh orescout@…` from a NEW terminal window before closing it.
+
+# 2 GB swap: a safety margin for image builds and Postgres (Lightsail images ship with none)
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
 
 apt-get update && apt-get -y upgrade
 apt-get install -y unattended-upgrades git python3
