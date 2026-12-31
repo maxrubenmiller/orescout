@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { REPO_URL } from '../config';
 
-// About / not-legal-advice / what's logged (public demo, deploy/vm). DRAFT TEXT: the owner approves
-// the final wording (HOSTING_SPEC D4). The acknowledgement modal stays the binding notice; this
+// About / not-legal-advice / what's logged (public demo, deploy/vm). Wording approved by the owner
+// 2026-12-31 (HOSTING_SPEC D4); change it only with their OK. The acknowledgement modal stays the
+// binding notice; this
 // panel adds context and does not repeat its warnings.
 export default function AboutPanel() {
   const [open, setOpen] = useState(false);
