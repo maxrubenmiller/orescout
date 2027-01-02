@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:e2e": "tsc -b && VITE_E2E=true VITE_TILE_BASE_URL=https://tiles.e2e.invalid/tiles/re2e VITE_API_BASE_URL=https://api.e2e.invalid/api/v1 VITE_RELEASE_ID=re2e VITE_CLAIMS_SNAPSHOT=true VITE_FEATURE_PINS=false VITE_ALLOW_KEYLESS_IMAGERY=false vite build --outDir dist-e2e",
+    "test:e2e": "node scripts/diag/diag_tile_recovery.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.0",

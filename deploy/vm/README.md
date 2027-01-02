@@ -234,7 +234,19 @@ all return 200 with p90 ≤ 1 s:
 ./tile_bench.sh --base http://172.30.10.3                    # private gateway: origin time, no edge
 ```
 
-Never run it against a cold public cache: on 2027-01-02 two cold visitors' worth returned 22 of 48
+Then the two-browser navigation benchmark, from a laptop (needs `npm ci` and
+`npx playwright install chromium` in `web/`). Two real browsers turn on the optional overlays and
+zoom, pan, reverse and return; it reports time to drawn coverage per step, failures and recoveries,
+browser-cache reuse on revisits, and whether the same camera renders the same after the round trip:
+
+```bash
+cd web && node scripts/diag/bench_navigation.mjs --url https://orescout.dev --warm-verified --visitors 2 --runs 2
+```
+
+Targets: opening median ≤ 3 s, zoom-9 handover p90 ≤ 1.5 s (provisional), 0 unexplained gaps,
+0 unrecovered failed tiles, 0 legality tiles fetched over the network on the revisit steps.
+
+Never run either tool against a cold public cache: on 2027-01-02 two cold visitors' worth returned 22 of 48
 tiles as HTTP 500 (the tile server's 30 s database timeout). Capacity tests on production need the
 owner's explicit OK and a planned window.
 
