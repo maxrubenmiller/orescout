@@ -234,6 +234,31 @@ const scenarios = {
     check('11 Retry never duplicates an unresolved request', maxOutstanding <= 2, `max outstanding=${maxOutstanding}`);
     await s.page.close();
   },
+  // 12. Second review of PR #14: returning to a tile must respect the retry rules. 500, the automatic
+  //     retry is in flight, the user pans away, the retry gets 429 off-screen, the user returns ~1 s
+  //     later: no request during the 10 s cooldown; the tile shows as incomplete, Retry after it.
+  async 12(b) {
+    const s = await openScenario(b, (k, n) => {
+      if (k !== TARGET) return null;
+      if (n === 1) return { status: 500 };
+      if (n === 2) return { status: 429, delayMs: 1500 };
+      return { status: 200, body: FIXTURE };
+    });
+    await s.jump(CENTRE);
+    await s.waitFor(async () => s.count(TARGET) >= 2, 6000);
+    await s.jump(NEAR);
+    await s.page.waitForTimeout(2000);                        // the retry answers 429 off-screen
+    await s.jump(CENTRE);
+    await s.page.waitForTimeout(4000);                        // well inside the 10 s cooldown
+    check('12 no request on return during the 429 cooldown', s.count(TARGET) === 2, `GETs=${s.count(TARGET)}`);
+    check('12 the tile shows as incomplete', await s.waitState('incomplete', 3000), await s.state());
+    const enabled = await s.waitFor(async () => !(await s.page.locator('.tile-status button').isDisabled()), 9000);
+    check('12 Retry enabled after the cooldown', enabled);
+    await s.page.locator('.tile-status button').click();
+    const restored = await s.waitFor(async () => (await s.shaded()) > 0 && (await s.state()) === 'hidden', 8000);
+    check('12 Retry restores the tile', restored && s.count(TARGET) === 3, `GETs=${s.count(TARGET)}`);
+    await s.page.close();
+  },
   // 7. Only an optional layer fails: named optional message, never the land-status warning.
   async 7(b) {
     const mrds = KEY('mrds', T.z, T.x, T.y);
