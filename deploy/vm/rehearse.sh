@@ -200,7 +200,13 @@ print("; ".join(problems) or "ok " + ",".join(sorted(statuses)))' "$body" 2>&1)
   local dtile="$BASE/tiles/$rid/tiles.legality_display_lowzoom/6/12/24.pbf"
   c=$(code "$dtile")
   case "$c" in 502|503) ok "tile server down → tile request fails loudly ($c)";; *) bad "tile server down → $c";; esac
-  hdr "$dtile" | grep -qi '^cache-control: no-store' && ok "gateway error is no-store" || bad "gateway error cache header: $(hdr "$dtile" | grep -i '^cache-control' || echo none)"
+  local dh dout; dh=$(mktemp); curl -q -s -m 20 -D "$dh" -o /dev/null "$dtile"
+  if dout=$(python3 "$HERE/lib/http_check.py" "$dh" --status "$c" --cache-control "no-store"); then
+    ok "gateway error is no-store (exactly one Cache-Control)"
+  else
+    bad "gateway error: $dout"
+  fi
+  rm -f "$dh"
   dc start pg_tileserv >/dev/null 2>&1
 
   # Covers this whole run, upstream failures included (search terms, the coordinates used above).

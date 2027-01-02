@@ -62,6 +62,16 @@ bad() { fail=$((fail+1)); echo "  ✗ $1"; }
 code() { curl -q -s -o /dev/null -m 20 -w '%{http_code}' "$@"; }
 hdr()  { curl -q -s -m 20 -D - -o /dev/null "$@" | tr -d '\r'; }
 expect_code() { local want="$1" label="$2"; shift 2; local got; got=$(code "$@"); [ "$got" = "$want" ] && ok "$label → $got" || bad "$label → $got (want $want)"; }
+# One GET: its status and its single Cache-Control value, checked together (lib/http_check.py).
+# Strict on purpose: a second, contradicting Cache-Control line must fail, not hide behind a grep.
+cache_check() { local label="$1" status="$2" want="$3" url="$4" h out
+  h=$(mktemp); curl -q -s -m 20 -D "$h" -o /dev/null "$url"
+  if out=$(python3 "$HERE/lib/http_check.py" "$h" --status "$status" --cache-control "$want"); then
+    ok "$label → $status, Cache-Control: $want"
+  else
+    bad "$label: $out"
+  fi
+  rm -f "$h"; }
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" 2>/dev/null; }
 step() { echo; echo "== $1 =="; }
 
@@ -139,11 +149,12 @@ fi
 step "Tiles"
 tile="$BASE/tiles/$RELEASE_ID/tiles.legality_display_lowzoom/6/11/24.pbf"
 t=$(curl -q -s -m 20 "$tile" | python3 "$HERE/lib/mvt_check.py" legality_display_lowzoom) && ok "known tile is a real vector tile ($t)" || bad "known tile: $t"
-hdr "$tile" | grep -qi '^cache-control: public, max-age=86400' && ok "tile Cache-Control public, max-age=86400" || bad "tile cache header"
-hdr "$BASE/tiles/$RELEASE_ID/tiles.claims_polygons/10/186/391.pbf" | grep -qi '^cache-control: public, max-age=3600' && ok "claims tile max-age=3600" || bad "claims tile cache header"
+# Browsers keep static tiles a day, Cloudflare (s-maxage) 30 days: the release id is in the URL.
+cache_check "static tile" 200 "public, max-age=86400, s-maxage=2592000" "$tile"
+cache_check "claims tile" 200 "public, max-age=3600" "$BASE/tiles/$RELEASE_ID/tiles.claims_polygons/10/186/391.pbf"
 oob="$BASE/tiles/$RELEASE_ID/tiles.legality_display_lowzoom/6/999/24.pbf"
-expect_code 400 "tile outside the z6 grid (pg_tileserv bounds check)" "$oob"
-hdr "$oob" | grep -qi '^cache-control: no-store' && ok "rejected tile is no-store" || bad "rejected tile cache header"
+cache_check "tile outside the z6 grid (pg_tileserv bounds check)" 400 "no-store" "$oob"
+cache_check "other release id (never cached)" 404 "no-store" "$BASE/tiles/r00000000-00000000/tiles.legality_display_lowzoom/6/11/24.pbf"
 expect_code 404 "catalog /tiles/index.json" "$BASE/tiles/index.json"
 expect_code 404 "catalog via release prefix" "$BASE/tiles/$RELEASE_ID/index.json"
 expect_code 404 "other release id" "$BASE/tiles/r00000000-00000000/tiles.legality_display_lowzoom/6/11/24.pbf"
@@ -166,14 +177,14 @@ echo "$t" | grep -q 401 && ok "API without a key, from inside → 401" || bad "A
 expect_code 200 "GET /api/v1/meta with no browser key" "$BASE/api/v1/meta"
 expect_code 404 "POST /api/v1/assessment" -X POST "$BASE/api/v1/assessment?lat=39&lng=-117"
 expect_code 404 "unlisted API path" "$BASE/api/v1/openapi/v1.json"
-hdr "$BASE/api/v1/meta" | grep -qi '^cache-control: no-store' && ok "API responses no-store" || bad "API no-store header missing"
+cache_check "API response" 200 "no-store" "$BASE/api/v1/meta"
 
 # ---- 6. Web app --------------------------------------------------------------------------------
 step "Web app"
 expect_code 200 "GET /" "$BASE/"
 curl -q -s -m 20 "$BASE/" | grep -q 'name="robots" content="noindex' && ok "noindex meta tag" || bad "noindex meta tag missing"
 hdr "$BASE/" | grep -qi '^x-robots-tag: noindex' && ok "X-Robots-Tag header" || bad "X-Robots-Tag header missing"
-hdr "$BASE/" | grep -qi '^cache-control: no-cache' && ok "HTML revalidated (no-cache)" || bad "HTML cache header"
+cache_check "HTML (revalidated)" 200 "no-cache" "$BASE/"
 
 # ---- 7. Nothing published on the host ---------------------------------------------------------
 step "Port isolation"
