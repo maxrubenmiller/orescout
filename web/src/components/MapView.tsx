@@ -6,10 +6,12 @@ import { usePins, useActiveAssessment, useMeta } from '../hooks';
 import { claimsOverlayAllowed } from '../claimsSnapshot';
 import {
   basemapTiles, buildStyle, emptyFC, makeChevron, makeHatch, outOfScopeMaskFilter, pointFC,
-  ACCESS_LAYER_IDS, ALL_ACCESS_LAYER_IDS, PROSPECTIVITY_IMAGES, PROSPECTIVITY_LAYER_IDS,
+  ACCESS_LAYER_IDS, ALL_ACCESS_LAYER_IDS, LOWZOOM_SPLIT, PROSPECTIVITY_IMAGES, PROSPECTIVITY_LAYER_IDS,
 } from '../map/style';
 import { primaryRuleSet } from '../ruleSets';
-import { createTileRecovery, type RecoveryMap, type TileRecovery } from '../map/tileRecovery';
+import { createTileRecovery, LEGALITY_SOURCES, type RecoveryMap, type TileRecovery } from '../map/tileRecovery';
+import TileStatus from './TileStatus';
+import { deriveTileStatus, type TileStatusState } from '../map/tileStatus';
 
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -18,7 +20,7 @@ export default function MapView() {
   const recoveryRef = useRef<TileRecovery | null>(null);
   // Fail-loud on overlay tile failures (IMP-07): a failed legality/claims tile means restricted
   // land silently renders as blank/open-looking — surface it instead of swallowing it.
-  const [tileError, setTileError] = useState(false);
+  const [tileStatus, setTileStatus] = useState<TileStatusState>({ kind: 'hidden' });
 
   const assess = useUI((s) => s.assess);
   const flyTarget = useUI((s) => s.flyTarget);
@@ -69,14 +71,6 @@ export default function MapView() {
       if (e.id in PROSPECTIVITY_IMAGES) ensureProspectivityImages();
     });
     map.on('load', () => { ensureHatch(); ensureChevron(); ensureProspectivityImages(); loadedRef.current = true; });
-
-    // Overlay tile failures (pg_tileserv 5xx/timeouts) must not be silent — the failure mode is
-    // RED/YELLOW land rendering as blank. Basemap raster errors are excluded (third-party, and
-    // the map visibly greys without them anyway).
-    map.on('error', (e) => {
-      const src = (e as { sourceId?: string }).sourceId;
-      if (src && src !== 'basemap' && src !== 'states') setTileError(true);
-    });
 
     // Reference-marker hit-testing (gold MRDS + prospectivity). Dots are small (2–5px) and maplibre's
     // exact-point hit-test needs a near-dead-center click — so hit-test a TOLERANCE BOX around the
@@ -159,13 +153,56 @@ export default function MapView() {
       if (!('source' in l) || typeof l.source !== 'string') continue;
       layersBySource.set(l.source, [...(layersBySource.get(l.source) ?? []), l.id]);
     }
-    const recovery = createTileRecovery(map as unknown as RecoveryMap, {
-      sourceEnabled: (src) => (layersBySource.get(src) ?? [])
-        .some((id) => !!map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none'),
-    });
+    const sourceEnabled = (src: string) => (layersBySource.get(src) ?? [])
+      .some((id) => !!map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none');
+    const recovery = createTileRecovery(map as unknown as RecoveryMap, { sourceEnabled });
     recoveryRef.current = recovery;
 
+    // Coverage indicator. Overlay tile failures must never be silent (RED/YELLOW land would render
+    // blank); basemap errors stay out of it (third party; the map visibly greys instead). "Loading"
+    // shows only after 400 ms of the current zoom's legality sources not being loaded (no flicker).
+    // Legality sources in range: below the split the generalized pair, from it the detailed pair.
+    let raf = 0, loadingSince = 0;
+    let loadingTimer: ReturnType<typeof setTimeout> | undefined;
+    const legalityLoading = () => {
+      const z = map.getZoom();
+      return LEGALITY_SOURCES.some((id) => {
+        const src = map.getSource(id) as { minzoom?: number; maxzoom?: number } | undefined;
+        if (!src) return false;
+        // Generalized sources (maxzoom = split) serve below the split; detailed ones from it.
+        const inRange = src.maxzoom === LOWZOOM_SPLIT ? z < LOWZOOM_SPLIT : z >= (src.minzoom ?? 0);
+        if (!inRange) return false;
+        return sourceEnabled(id) && !map.isSourceLoaded(id);
+      });
+    };
+    const compute = () => {
+      raf = 0;
+      const loading = legalityLoading();
+      const t = performance.now();
+      if (loading && !loadingSince) {
+        loadingSince = t;
+        loadingTimer = setTimeout(schedule, 420);
+      } else if (!loading) {
+        loadingSince = 0;
+        if (loadingTimer) { clearTimeout(loadingTimer); loadingTimer = undefined; }
+      }
+      const state = deriveTileStatus(recovery.summary(), loading && t - loadingSince >= 400);
+      setTileStatus((prev) => (JSON.stringify(prev) === JSON.stringify(state) ? prev : state));
+      if (import.meta.env.VITE_E2E === 'true') {
+        (window as unknown as { __tileStatus: unknown }).__tileStatus = { state, summary: recovery.summary() };
+      }
+    };
+    function schedule() { if (!raf) raf = requestAnimationFrame(compute); }
+    const unsubscribe = recovery.subscribe(schedule);
+    const events = ['sourcedata', 'sourcedataloading', 'moveend', 'idle'] as const;
+    for (const ev of events) map.on(ev, schedule);
+    if (import.meta.env.VITE_E2E === 'true') (window as unknown as { __map: maplibregl.Map }).__map = map;
+
     return () => {
+      for (const ev of events) map.off(ev, schedule);
+      unsubscribe();
+      if (raf) cancelAnimationFrame(raf);
+      if (loadingTimer) clearTimeout(loadingTimer);
       recovery.dispose(); recoveryRef.current = null;
       map.remove(); mapRef.current = null; loadedRef.current = false;
     };
@@ -262,13 +299,7 @@ export default function MapView() {
 
   return (
     <div ref={containerRef} className="map-root">
-      {tileError && (
-        <div className="map-tile-error" role="alert">
-          ⚠ Some map overlay data failed to load — areas may be missing their red/grey shading.
-          Zoom or pan to retry.
-          <button onClick={() => setTileError(false)} aria-label="Dismiss">✕</button>
-        </div>
-      )}
+      <TileStatus state={tileStatus} onRetry={() => recoveryRef.current?.retryFailed()} />
     </div>
   );
 }
