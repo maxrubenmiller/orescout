@@ -1,0 +1,12 @@
+[Unit]
+Description=OreScout: re-warm Cloudflare's cache with the zoomed-out legality tiles and verify it
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=orescout
+WorkingDirectory=/opt/orescout/deploy/vm
+# Serial requests; once warm these are almost all edge HITs and never reach the origin. The journal
+# line "already cached before this run" is the cache-retention measurement (README, Monitoring).
+ExecStart=/opt/orescout/deploy/vm/warm.sh --region

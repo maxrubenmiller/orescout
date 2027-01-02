@@ -1,0 +1,14 @@
+[Unit]
+Description=Re-warm OreScout's tile cache (daily by default)
+
+[Timer]
+# Change the frequency without editing this file: sudo systemctl edit orescout-warm.timer, then
+#   [Timer]
+#   OnCalendar=
+#   OnCalendar=Mon *-*-* 10:00:00 UTC
+OnCalendar=*-*-* 10:00:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
