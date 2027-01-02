@@ -75,24 +75,41 @@
 	handle @tiles_static {
 		uri strip_prefix /tiles/{$RELEASE_ID}
 		reverse_proxy pg_tileserv:7800 {
-			# Versioned URL: a day at the edge is safe; a new release gets a new URL.
+			# Exactly ONE Cache-Control per response. Drop pg_tileserv's own, then set one value per
+			# branch: caches combine repeated headers (RFC 9111), so a stray "no-store" beside
+			# "public" silently disables caching (the 2026-12-31 launch bug).
+			header_down -Cache-Control
+			# Versioned URL (the release id is in the path), so the content never changes under it:
+			# browsers keep a tile for a day, Cloudflare (s-maxage) for 30 days.
 			@ok status 200
 			handle_response @ok {
-				header Cache-Control "public, max-age=86400"
+				header Cache-Control "public, max-age=86400, s-maxage=2592000"
 				copy_response
 			}
-			header_down Cache-Control "no-store"
+			# Anything else from pg_tileserv (400 out-of-grid, 500 timeout, ...) is never cached.
+			handle_response {
+				header Cache-Control "no-store"
+				copy_response
+			}
 		}
 	}
 	handle @tiles_claims {
 		uri strip_prefix /tiles/{$RELEASE_ID}
 		reverse_proxy pg_tileserv:7800 {
+			# Exactly ONE Cache-Control per response. Drop pg_tileserv's own, then set one value per
+			# branch: caches combine repeated headers (RFC 9111), so a stray "no-store" beside
+			# "public" silently disables caching (the 2026-12-31 launch bug).
+			header_down -Cache-Control
 			@ok status 200
 			handle_response @ok {
 				header Cache-Control "public, max-age=3600"
 				copy_response
 			}
-			header_down Cache-Control "no-store"
+			# Anything else from pg_tileserv (400 out-of-grid, 500 timeout, ...) is never cached.
+			handle_response {
+				header Cache-Control "no-store"
+				copy_response
+			}
 		}
 	}
 	handle /tiles/* {
@@ -101,10 +118,10 @@
 	}
 
 	# Coordinate bounds: the regexes above only bound the digit count. pg_tileserv itself rejects an
-	# x/y outside the 2^z grid with 400, which header_down marks no-store (rehearse.sh checks it).
+	# x/y outside the 2^z grid with 400, which the catch-all handle_response marks no-store (verify_release.sh checks it).
 
 	# ---- Errors made by the gateway itself ---------------------------------------------------
-	# e.g. 502 when pg_tileserv or the API is down. reverse_proxy's header_down only covers
+	# e.g. 502 when pg_tileserv or the API is down. reverse_proxy's handle_response only covers
 	# responses that came from upstream, so mark these explicitly: Cloudflare must never cache an
 	# outage.
 	handle_errors {

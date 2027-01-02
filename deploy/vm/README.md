@@ -23,7 +23,9 @@ Nothing listens on the VM's public address except SSH from your IP. The demo goe
 | `export_seed.sh` | **Laptop.** Dumps the serving tables + metadata and writes a manifest. |
 | `seed.sh` | **Server.** Seeds a freshly initialised database and verifies it. |
 | `probe.sh`, `systemd/` | 5-minute internal probe → Healthchecks.io. |
-| `warm.sh` | Warms Cloudflare's cache for the opening view after a deploy. |
+| `warm.sh` | Warms Cloudflare's cache after a deploy: the opening view first, then every zoomed-out (z0-8) legality tile of the region; then verifies repeat requests are cache HITs. Also run daily by `orescout-warm.timer`. |
+| `tile_bench.sh` | Opening-view tile benchmark for N simultaneous visitors. **Load warning:** public use only after `warm.sh` passed (`--warm-verified`). |
+| `lib/http_check.py`, `lib/tiles.py` | Strict status + single `Cache-Control` check (release gate); tile lists for warming and the benchmark. |
 | `verify_release.sh` | **Server and laptop.** Read-only release checks against an explicitly named stack. Run before the tunnel starts and after every deploy or rollback. |
 | `lib/mvt_check.py` | Decodes a vector tile (used by the checks and the probe). |
 | `rehearse.sh` | **Laptop.** Full local rehearsal: `verify_release.sh` plus failure simulations and a rollback drill, isolated from the dev stack. |
@@ -205,8 +207,48 @@ dcp --profile public up -d cloudflared       # the site is live as soon as this 
 measurement. Then warm the cache and do the remaining visits:
 
 ```bash
-./warm.sh                                    # fill the cache for the opening view (Nevada, z5-7)
+./warm.sh                                    # opening view first, then all z0-8 legality tiles (~10-15 min)
 ```
+
+It must end `✓ warm.sh passed`: every tile 200 and at least 18 of the 20 verification repeats a
+cache `HIT`. A failure here means Cloudflare is not caching (check the `Cache-Control` the gateway
+sends and the Cloudflare cache rules) and blocks sharing the link.
+
+Then install the daily re-warm. Once the cache is warm its requests are almost all edge HITs; its
+line "already cached before this run" in `journalctl -u orescout-warm` measures how much Cloudflare
+kept since the previous run:
+
+```bash
+sudo cp systemd/orescout-warm.* /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now orescout-warm.timer
+```
+
+After 14 days: at **95% or more** retained, make it weekly (`sudo systemctl edit orescout-warm.timer`,
+see the comment in the unit); below **80%**, keep it daily and note the pattern.
+
+**Benchmark (bounded).** After `warm.sh` has passed, two simultaneous visitors' opening views must
+all return 200 with p90 ≤ 1 s:
+
+```bash
+./tile_bench.sh --base https://orescout.dev --visitors 2 --warm-verified
+./tile_bench.sh --base http://172.30.10.3                    # private gateway: origin time, no edge
+```
+
+Then the two-browser navigation benchmark, from a laptop (needs `npm ci` and
+`npx playwright install chromium` in `web/`). Two real browsers turn on the optional overlays and
+zoom, pan, reverse and return; it reports time to drawn coverage per step, failures and recoveries,
+browser-cache reuse on revisits, and whether the same camera renders the same after the round trip:
+
+```bash
+cd web && node scripts/diag/bench_navigation.mjs --url https://orescout.dev --warm-verified --visitors 2 --runs 2
+```
+
+Targets: opening median ≤ 3 s, zoom-9 handover p90 ≤ 1.5 s (provisional), 0 unexplained gaps,
+0 unrecovered failed tiles, 0 legality tiles fetched over the network on the revisit steps.
+
+Never run either tool against a cold public cache: on 2027-01-02 two cold visitors' worth returned 22 of 48
+tiles as HTTP 500 (the tile server's 30 s database timeout). Capacity tests on production need the
+owner's explicit OK and a planned window.
 
 Install the probe (fill `HEALTHCHECK_PING_URL` in `.env` first):
 
@@ -293,7 +335,14 @@ dcp build && dcp up -d api caddy
     --manifest ~/seed/<release-id>/manifest.json --base http://172.30.10.3
 ```
 
-Record it in the release log.
+Then `./warm.sh` (tile URLs are unchanged, so this is quick and mostly HITs). Record it in the
+release log.
+
+**Cache purge rule.** Tile URLs carry the release id, so new data gets new URLs automatically. But a
+change that alters tile **bytes without a new release id** (a new `pg_tileserv` image, or changed
+tile SQL/views) would leave Cloudflare serving the old tiles for up to 30 days (`s-maxage`). After such
+a deploy: Cloudflare dashboard → orescout.dev → Caching → Configuration → **Purge Everything**, then
+`./warm.sh`.
 
 **Rollback (app).** Put the previous commit back. Nothing is rebuilt: both of its images are
 still on the server.

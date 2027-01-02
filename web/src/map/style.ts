@@ -44,6 +44,14 @@ export const ACCESS_SRC_LAYER = 'tiles.access';
 export const PROSPECTIVITY_HIGH_MINZOOM = 7;
 export const PROSPECTIVITY_MODERATE_MINZOOM = 10;
 
+// Earliest zoom at which each optional overlay draws. Used for BOTH the source minzoom and the layer
+// minzoom: after a tile error MapLibre requests the failed tile's parents down to the SOURCE minzoom,
+// and with minzoom 0 that meant 1-4 MB, multi-second z8/z7 claims and waterways tiles requested exactly
+// while the tile server was already failing, for layers that cannot draw at that zoom.
+export const CLAIMS_MINZOOM = 9;
+export const WATERWAYS_MINZOOM = 10;
+export const MRDS_MINZOOM = 8;
+
 // All prospectivity layer ids — MapView toggles/hit-tests the whole set (symbols + the
 // F-5 fallback circles beneath them).
 export const PROSPECTIVITY_LAYER_IDS = [
@@ -158,17 +166,17 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
       claims: {
         type: 'vector',
         tiles: [`${tileBaseUrl}/tiles.claims_polygons/{z}/{x}/{y}.pbf`],
-        minzoom: 0, maxzoom: 14,
+        minzoom: CLAIMS_MINZOOM, maxzoom: 14,
       },
       waterways: {
         type: 'vector',
         tiles: [`${tileBaseUrl}/tiles.waterways/{z}/{x}/{y}.pbf`],
-        minzoom: 0, maxzoom: 14,
+        minzoom: WATERWAYS_MINZOOM, maxzoom: 14,
       },
       mrds: {
         type: 'vector',
         tiles: [`${tileBaseUrl}/tiles.mrds/{z}/{x}/{y}.pbf`],
-        minzoom: 0, maxzoom: 14,
+        minzoom: MRDS_MINZOOM, maxzoom: 14,
       },
       'mrds-hover': { type: 'geojson', data: emptyFC() },
       access: {
@@ -201,7 +209,7 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
       // Active mining claims (nightly tiles — empty until ingested; renders nothing if 404).
       {
         id: 'mining-claims', type: 'fill', source: 'claims', 'source-layer': CLAIMS_SRC_LAYER,
-        minzoom: 9, layout: { visibility: 'none' },
+        minzoom: CLAIMS_MINZOOM, layout: { visibility: 'none' },
         paint: { 'fill-color': '#FF8C00', 'fill-opacity': 0.35, 'fill-outline-color': '#CC6600' },
       },
 
@@ -210,7 +218,7 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
       // minzoom 10 keeps low zooms readable. Flow-direction chevrons ride on top (minzoom 12).
       {
         id: 'waterways-perennial', type: 'line', source: 'waterways', 'source-layer': WATERWAYS_SRC_LAYER,
-        minzoom: 10, filter: ['==', ['get', 'flow_class'], 'perennial'],
+        minzoom: WATERWAYS_MINZOOM, filter: ['==', ['get', 'flow_class'], 'perennial'],
         layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#2f6fb0', 'line-opacity': 0.85,
@@ -219,7 +227,7 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
       },
       {
         id: 'waterways-intermittent', type: 'line', source: 'waterways', 'source-layer': WATERWAYS_SRC_LAYER,
-        minzoom: 10, filter: ['==', ['get', 'flow_class'], 'intermittent'],
+        minzoom: WATERWAYS_MINZOOM, filter: ['==', ['get', 'flow_class'], 'intermittent'],
         layout: { visibility: 'none', 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
           'line-color': '#2f6fb0', 'line-opacity': 0.8,
@@ -269,7 +277,7 @@ export function buildStyle(basemap: Basemap, supportedStates: string[] = []): St
       // legible. Past/producers rendered brighter + larger (the stronger prospecting signal).
       {
         id: 'mrds', type: 'circle', source: 'mrds', 'source-layer': MRDS_SRC_LAYER,
-        minzoom: 8, layout: { visibility: 'none' },
+        minzoom: MRDS_MINZOOM, layout: { visibility: 'none' },
         paint: {
           'circle-color': ['case', ['get', 'is_producer'], '#FFC64B', '#C79A3A'],
           'circle-radius': ['interpolate', ['linear'], ['zoom'],

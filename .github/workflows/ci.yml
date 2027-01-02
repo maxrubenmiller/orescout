@@ -48,6 +48,25 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  browser:
+    name: Web — tile recovery & coverage status (Playwright, real app)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # A production build with VITE_E2E=true; tile and API hosts are intercepted, nothing leaves the runner.
+      - run: npm run build:e2e
+      - run: npm run test:e2e
+
   classifier:
     name: Rules engine — Tier-A fixtures (PostGIS)
     runs-on: ubuntu-latest

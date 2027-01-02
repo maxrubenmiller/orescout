@@ -82,7 +82,8 @@ cmd_up() {
 pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "  ✓ $1"; }
 bad() { fail=$((fail+1)); echo "  ✗ $1"; }
-code() { curl -q -s -o /dev/null -w '%{http_code}' "$@"; }
+# A failed or truncated transfer reports "curl<N>" (curl's exit code), never a bare HTTP status.
+code() { local c rc; rc=0; c=$(curl -q -s -o /dev/null -w '%{http_code}' "$@") || rc=$?; [ "$rc" -eq 0 ] && echo "$c" || echo "curl$rc"; }
 hdr()  { curl -q -s -D - -o /dev/null "$@" | tr -d '\r'; }
 expect_code() { local want="$1" label="$2"; shift 2; local got; got=$(code "$@"); [ "$got" = "$want" ] && ok "$label → $got" || bad "$label → $got (want $want)"; }
 
@@ -200,7 +201,15 @@ print("; ".join(problems) or "ok " + ",".join(sorted(statuses)))' "$body" 2>&1)
   local dtile="$BASE/tiles/$rid/tiles.legality_display_lowzoom/6/12/24.pbf"
   c=$(code "$dtile")
   case "$c" in 502|503) ok "tile server down → tile request fails loudly ($c)";; *) bad "tile server down → $c";; esac
-  hdr "$dtile" | grep -qi '^cache-control: no-store' && ok "gateway error is no-store" || bad "gateway error cache header: $(hdr "$dtile" | grep -i '^cache-control' || echo none)"
+  local dh dout drc; dh=$(mktemp); drc=0; curl -q -s -m 20 -D "$dh" -o /dev/null "$dtile" || drc=$?
+  if [ "$drc" -ne 0 ]; then
+    bad "gateway error: transfer failed (curl exit $drc)"
+  elif dout=$(python3 "$HERE/lib/http_check.py" "$dh" --status "$c" --cache-control "no-store"); then
+    ok "gateway error is no-store (exactly one Cache-Control)"
+  else
+    bad "gateway error: $dout"
+  fi
+  rm -f "$dh"
   dc start pg_tileserv >/dev/null 2>&1
 
   # Covers this whole run, upstream failures included (search terms, the coordinates used above).
