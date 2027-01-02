@@ -13,7 +13,7 @@ jobs:
     name: API — build & test (.NET)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -26,7 +26,7 @@ jobs:
     name: Deploy scripts — syntax & manifest tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: for f in deploy/vm/*.sh; do bash -n "$f" || exit 1; done
       - run: python3 -m unittest discover -s deploy/vm/lib -v
 
@@ -37,7 +37,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -55,7 +55,7 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -71,7 +71,7 @@ jobs:
     name: Rules engine — Tier-A fixtures (PostGIS)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Start PostGIS (applies db/01_init.sql + db/02_classifier.sql)
         run: docker compose up -d postgres
       - name: Wait for init to finish
