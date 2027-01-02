@@ -40,18 +40,21 @@ echo "tile_bench: base=$BASE visitors=$VISITORS zoom=$ZOOM release=$RELEASE_ID (
 for v in $(seq 1 "$VISITORS"); do
   for t in $tiles; do
     for s in legality_display_lowzoom legality_lowzoom; do
-      ( r=$(curl -q -s -o /dev/null -m 90 -D - -w 'BENCH %{http_code} %{time_starttransfer} %{time_total}\n' \
+      # A failed or truncated transfer reports "curl<N>" instead of its HTTP code (it can say 200).
+      ( r=$(curl -q -s -o /dev/null -m 90 -D - -w 'BENCH %{http_code} %{time_starttransfer} %{time_total} %{exitcode}\n' \
               "$BASE/tiles/$RELEASE_ID/tiles.$s/$t.pbf" 2>/dev/null | tr -d '\r' |
-            awk 'tolower($1)=="cf-cache-status:"{c=$2} $1=="BENCH"{print $2, (c==""?"-":c), $3, $4}')
+            awk 'tolower($1)=="cf-cache-status:"{c=$2} $1=="BENCH"{print ($5=="0"?$2:"curl"$5), (c==""?"-":c), $3, $4}')
         echo "v$v $s $t ${r:-000 - 0 0}" >> "$out" ) &
     done
   done
 done
 wait
 sort -k7 -n "$out" | awk '{printf "  %-3s %-25s %-10s %s %-6s first=%ss total=%ss\n", $1, $2, $3, $4, $5, $6, $7}'
-python3 - "$out" <<'PY'
+expected=$(( VISITORS * $(echo "$tiles" | wc -l) * 2 ))
+python3 - "$out" "$expected" <<'PY'
 import sys, statistics
 rows = [l.split() for l in open(sys.argv[1]) if l.strip()]
+expected = int(sys.argv[2])
 tot = sorted(float(r[6]) for r in rows)
 codes, caches = {}, {}
 for r in rows:
@@ -60,5 +63,7 @@ for r in rows:
 p90 = tot[max(0, int(round(0.9 * len(tot))) - 1)]
 print(f"summary: n={len(rows)} status={codes} cache={caches} "
       f"median={statistics.median(tot):.2f}s p90={p90:.2f}s max={tot[-1]:.2f}s")
-sys.exit(0 if set(codes) == {"200"} else 1)
+if len(rows) != expected:
+    print(f"✗ expected {expected} responses, got {len(rows)}")
+sys.exit(0 if set(codes) == {"200"} and len(rows) == expected else 1)
 PY

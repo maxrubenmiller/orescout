@@ -38,11 +38,13 @@ SOURCES="legality_display_lowzoom legality_lowzoom"
 seen=$(mktemp); list=$(mktemp); trap 'rm -f "$seen" "$list"' EXIT
 errors=0 total=0 cached=0 start=$SECONDS
 
-# One GET: prints "<http code> <cf-cache-status or -> <seconds>". curl -q: ignore a personal ~/.curlrc.
+# One GET: prints "<result> <cf-cache-status or -> <seconds>". <result> is the HTTP code, or
+# "curl<N>" when the transfer itself failed (timeout, reset, truncated body): a broken download can
+# still report HTTP 200, so curl's exit code is checked too. curl -q: ignore a personal ~/.curlrc.
 fetch() {
-  curl -q -s -o /dev/null -m 60 -D - -w 'WARMSTAT %{http_code} %{time_total}\n' \
+  curl -q -s -o /dev/null -m 60 -D - -w 'WARMSTAT %{http_code} %{time_total} %{exitcode}\n' \
        "$BASE/tiles/$RELEASE_ID/tiles.$1/$2.pbf" 2>/dev/null | tr -d '\r' |
-    awk 'tolower($1)=="cf-cache-status:"{c=$2} $1=="WARMSTAT"{print $2, (c==""?"-":c), $3}'
+    awk 'tolower($1)=="cf-cache-status:"{c=$2} $1=="WARMSTAT"{print ($4=="0"?$2:"curl"$4), (c==""?"-":c), $3}'
 }
 
 # warm <label> <tiles.py arguments...>: warm both sources for every listed tile not yet requested.
@@ -86,6 +88,16 @@ while read -r s zxy; do
   [ "$cache" = HIT ] && hits=$((hits+1))
   if [ "${code:-000}" != 200 ] || { [ $EDGE = 1 ] && [ "$cache" = BYPASS ]; }; then vbad=$((vbad+1)); fi
 done < "$list"
+# Populated controls: the tile must decode as a real vector tile WITH features (an empty 200 or an
+# error page passes a status check). Known populated at every release: the opening view's z6 tiles.
+for ctl in "legality_display_lowzoom 6/11/24" "legality_lowzoom 6/11/24" "legality_display_lowzoom 6/12/24"; do
+  set -- $ctl
+  if out=$(curl -q -s -f -m 60 "$BASE/tiles/$RELEASE_ID/tiles.$1/$2.pbf" | python3 "$HERE/lib/mvt_check.py" "tiles.$1"); then
+    echo "     populated control $1 $2: $out"
+  else
+    echo "  ✗ populated control $1 $2 is not a vector tile with features: ${out:-no data}"; vbad=$((vbad+1))
+  fi
+done
 edge=$(curl -q -s -o /dev/null -D - "$BASE/tiles/$RELEASE_ID/tiles.legality_lowzoom/6/11/24.pbf" 2>/dev/null |
        tr -d '\r' | awk 'tolower($1)=="cf-ray:"{split($2,a,"-"); print a[2]}')
 echo "  verification: $hits of $checked repeats were HITs, $vbad bad  (edge ${edge:-n/a}), total ${SECONDS}s"

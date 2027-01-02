@@ -59,14 +59,17 @@ pass=0; fail=0
 ok()  { pass=$((pass+1)); echo "  ✓ $1"; }
 bad() { fail=$((fail+1)); echo "  ✗ $1"; }
 # curl -q first: a personal ~/.curlrc with --retry would re-send and concatenate bodies.
-code() { curl -q -s -o /dev/null -m 20 -w '%{http_code}' "$@"; }
+# A failed or truncated transfer reports "curl<N>" (curl's exit code), never a bare HTTP status.
+code() { local c rc; rc=0; c=$(curl -q -s -o /dev/null -m 20 -w '%{http_code}' "$@") || rc=$?; [ "$rc" -eq 0 ] && echo "$c" || echo "curl$rc"; }
 hdr()  { curl -q -s -m 20 -D - -o /dev/null "$@" | tr -d '\r'; }
 expect_code() { local want="$1" label="$2"; shift 2; local got; got=$(code "$@"); [ "$got" = "$want" ] && ok "$label → $got" || bad "$label → $got (want $want)"; }
 # One GET: its status and its single Cache-Control value, checked together (lib/http_check.py).
 # Strict on purpose: a second, contradicting Cache-Control line must fail, not hide behind a grep.
 cache_check() { local label="$1" status="$2" want="$3" url="$4" h out
-  h=$(mktemp); curl -q -s -m 20 -D "$h" -o /dev/null "$url"
-  if out=$(python3 "$HERE/lib/http_check.py" "$h" --status "$status" --cache-control "$want"); then
+  local rc; h=$(mktemp); rc=0; curl -q -s -m 20 -D "$h" -o /dev/null "$url" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    bad "$label: transfer failed (curl exit $rc)"
+  elif out=$(python3 "$HERE/lib/http_check.py" "$h" --status "$status" --cache-control "$want"); then
     ok "$label → $status, Cache-Control: $want"
   else
     bad "$label: $out"
