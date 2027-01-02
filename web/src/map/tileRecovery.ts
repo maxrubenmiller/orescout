@@ -11,7 +11,12 @@
 //   - at most 2 retries in flight per map, the rest queued;
 //   - burst breaker: 5+ failures within 10 s pause automatic retries for 15 s and leave that batch to
 //     the Retry button;
-//   - a retry is sent only if its tile is still in view and its layer still on;
+//   - a retry is sent only if its tile is still in view and its layer still on. A failure whose tile
+//     leaves the view (or whose layer is switched off) is kept, silently, and re-requested once when
+//     it comes back: MapLibre can revive a failed tile from its out-of-view cache without requesting
+//     it, which would otherwise leave a silent gap (Codex review of PR #14, finding 1);
+//   - a retry slot is held until MapLibre reports that request finished (loaded, failed or aborted);
+//     a last-resort release after 110 s, beyond Cloudflare's 100 s origin timeout;
 //   - errors without an HTTP status (network failure OR an undecodable tile: MapLibre reports both the
 //     same way) are retried automatically only after the browser comes back online;
 //   - 429: no automatic retry, manual Retry after 10 s; manual Retry is ignored while one is running.
@@ -26,7 +31,14 @@ const LEGALITY = new Set<string>(LEGALITY_SOURCES);
 export const RETRY_DELAY_MS = [1000, 2000] as const;
 export const MAX_IN_FLIGHT = 2;
 export const BURST = { failures: 5, windowMs: 10_000, pauseMs: 15_000 } as const;
-export const WATCHDOG_MS = 35_000; // above the tile server's 30 s database timeout
+// Last-resort slot release: Cloudflare ends any origin request at 100 s, so by 110 s the request has
+// certainly finished even if MapLibre's event never arrived.
+export const WATCHDOG_MS = 110_000;
+/** After a failed tile comes back into view, how long to wait for MapLibre to request it itself. */
+export const REENTRY_CHECK_MS = 400;
+/** Off-screen failure records kept for re-entry: at most this many, for at most this long. */
+export const DORMANT_MAX = 256;
+export const DORMANT_TTL_MS = 30 * 60_000;
 export const RATE_LIMIT_COOLDOWN_MS = 10_000;
 
 export type Kind = 'transient' | 'rate-limited' | 'permanent' | 'unknown';
@@ -83,8 +95,12 @@ interface Failure {
   autoUsed: boolean;      // the one automatic retry has been spent (or was never allowed)
   pending: 'none' | 'scheduled' | 'offline' | 'queued' | 'inflight';
   manual: boolean;        // the pending retry came from the Retry button
+  away: boolean;          // its tile is out of view or its layer is off: kept silently, not retried
+  awaySince: number;
+  sawLoading: boolean;    // MapLibre itself started loading this tile since it came back into view
   timer?: unknown;
   watchdog?: unknown;
+  reentry?: unknown;
 }
 
 type TileEvent = { sourceId?: string; tile?: { tileID: { canonical: TileId }; state?: string }; error?: { status?: number } };
@@ -120,6 +136,7 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
     let legalityFailed = 0, legalityRetrying = 0, optionalRetrying = 0, manualBusy = false;
     const optional = new Set<string>();
     for (const f of failures.values()) {
+      if (f.away) continue;                  // off-screen failures are never shown
       const retrying = f.pending !== 'none';
       if (retrying && f.manual) manualBusy = true;
       if (LEGALITY.has(f.sourceId)) {
@@ -157,6 +174,7 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
   function drop(f: Failure) {
     if (f.timer !== undefined) clearTimer(f.timer);
     if (f.watchdog !== undefined) clearTimer(f.watchdog);
+    if (f.reentry !== undefined) clearTimer(f.reentry);
     if (f.pending === 'inflight') inFlight--;
     const qi = queue.indexOf(f.key);
     if (qi >= 0) queue.splice(qi, 1);
@@ -175,12 +193,13 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
     while (!disposed && inFlight < MAX_IN_FLIGHT && queue.length > 0) {
       const f = failures.get(queue.shift()!);
       if (!f || f.pending !== 'queued') continue;
-      if (!relevant(f)) { drop(f); continue; }
+      if (!relevant(f)) { goAway(f); continue; }
       if (!f.manual && now() < pausedUntil) { f.pending = 'none'; continue; }   // breaker: leave to Retry
       f.pending = 'inflight';
       inFlight++;
       f.watchdog = setTimer(() => {
-        // A retry that never answered: free the slot, keep the failure visible.
+        // Last resort (the request has certainly ended at Cloudflare by now): free the slot and keep
+        // the failure visible. A late event for it is handled without freeing a second slot.
         f.watchdog = undefined;
         if (f.pending === 'inflight') { f.pending = 'none'; f.manual = false; inFlight--; publish(); pump(); }
       }, WATCHDOG_MS);
@@ -191,6 +210,29 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
   function settleInFlight(f: Failure) {
     if (f.watchdog !== undefined) { clearTimer(f.watchdog); f.watchdog = undefined; }
     if (f.pending === 'inflight') inFlight--;
+  }
+
+  /** Tile out of view or layer off: cancel waiting retries, keep the record silently. An in-flight
+   *  request keeps its slot until MapLibre reports how it ended. */
+  function goAway(f: Failure) {
+    if (f.timer !== undefined) { clearTimer(f.timer); f.timer = undefined; }
+    if (f.reentry !== undefined) { clearTimer(f.reentry); f.reentry = undefined; }
+    const qi = queue.indexOf(f.key);
+    if (qi >= 0) queue.splice(qi, 1);
+    if (f.pending !== 'inflight') { f.pending = 'none'; f.manual = false; }
+    if (!f.away) { f.away = true; f.awaySince = now(); }
+  }
+  /** Back in view: if MapLibre does not request the tile itself (it revived the failed tile from its
+   *  out-of-view cache), re-request it once. */
+  function comeBack(f: Failure) {
+    f.away = false;
+    f.sawLoading = false;
+    if (f.reentry !== undefined) clearTimer(f.reentry);
+    f.reentry = setTimer(() => {
+      f.reentry = undefined;
+      if (failures.get(f.key) !== f || f.away || f.sawLoading || f.pending !== 'none') return;
+      enqueue(f, false);
+    }, REENTRY_CHECK_MS);
   }
 
   function tripBreaker() {
@@ -223,8 +265,10 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
       if (qi >= 0) queue.splice(qi, 1);
       f.autoUsed = true;
     } else {
-      f = { key, sourceId: e.sourceId, id: { z: id.z, x: id.x, y: id.y }, status, kind, autoUsed: false, pending: 'none', manual: false };
+      f = { key, sourceId: e.sourceId, id: { z: id.z, x: id.x, y: id.y }, status, kind, autoUsed: false,
+        pending: 'none', manual: false, away: false, awaySince: 0, sawLoading: false };
       failures.set(key, f);
+      if (!relevant(f)) goAway(f);   // failed while off-screen (e.g. a retry that was in flight)
     }
     f.status = status; f.kind = kind; f.pending = 'none'; f.manual = false;
 
@@ -238,7 +282,7 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
       if (cooldownTimer !== undefined) clearTimer(cooldownTimer);
       cooldownTimer = setTimer(() => { cooldownTimer = undefined; publish(); }, RATE_LIMIT_COOLDOWN_MS);
     }
-    const auto = !f.autoUsed && t >= pausedUntil;
+    const auto = !f.autoUsed && !f.away && t >= pausedUntil;
     if (auto && kind === 'transient') {
       f.autoUsed = true;
       f.pending = 'scheduled';
@@ -267,22 +311,45 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
   const onAbort = (e: TileEvent) => {
     if (!e.tile || !e.sourceId) return;
     const f = failures.get(keyOf(e.sourceId, e.tile.tileID.canonical));
-    if (f && f.pending === 'inflight') { drop(f); pump(); }   // the retried tile left the view
+    if (!f || f.pending !== 'inflight') return;
+    // The retried tile was unloaded (it left the view): the request ended. Keep the failure; MapLibre
+    // requests a fresh tile itself if it comes back (seen as 'dataloading'), else comeBack() does.
+    settleInFlight(f);
+    f.pending = 'none';
+    goAway(f);
+    pump();
   };
 
-  /** Drop failures (and queued retries) whose tile left the view or whose layer was switched off. */
+  const onDataLoading = (e: TileEvent) => {
+    if (!e.tile || !e.sourceId) return;
+    const f = failures.get(keyOf(e.sourceId, e.tile.tileID.canonical));
+    if (f) f.sawLoading = true;
+  };
+
+  /** On every camera or layer change: failures whose tile left the view (or whose layer is off) go
+   *  quiet; ones that came back are checked for re-entry. Off-screen records are bounded. */
   function prune() {
-    for (const f of [...failures.values()]) if (!relevant(f)) drop(f);
+    const t = now();
+    for (const f of [...failures.values()]) {
+      const rel = relevant(f);
+      if (!rel && !f.away) goAway(f);
+      else if (rel && f.away) comeBack(f);
+      if (f.away && f.pending !== 'inflight' && t - f.awaySince > DORMANT_TTL_MS) drop(f);
+    }
+    const away = [...failures.values()].filter((f) => f.away && f.pending !== 'inflight')
+      .sort((a, b) => a.awaySince - b.awaySince);
+    for (const f of away.slice(0, Math.max(0, away.length - DORMANT_MAX))) drop(f);
     pump();
   }
 
   const offOnline = onOnline(() => {
-    for (const f of failures.values()) if (f.pending === 'offline') enqueue(f, false);
+    for (const f of failures.values()) if (f.pending === 'offline' && !f.away) enqueue(f, false);
   });
 
   map.on('error', onError as (e: never) => void);
   map.on('sourcedata', onSourceData as (e: never) => void);
   map.on('sourcedataabort', onAbort as (e: never) => void);
+  map.on('sourcedataloading', onDataLoading as (e: never) => void);
   map.on('moveend', prune as (e: never) => void);
 
   return {
@@ -291,8 +358,8 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
       const s = summary();
       if (!s.canRetry) return false;
       for (const f of [...failures.values()]) {
-        if (f.pending !== 'none') continue;
-        if (!relevant(f)) { drop(f); continue; }
+        if (f.away || f.pending !== 'none') continue;   // off-screen, or its request has not ended
+        if (!relevant(f)) { goAway(f); continue; }
         f.pending = 'queued'; f.manual = true; queue.push(f.key);
       }
       pump();
@@ -310,11 +377,13 @@ export function createTileRecovery(map: RecoveryMap, opts: RecoveryOptions) {
       map.off('error', onError as (e: never) => void);
       map.off('sourcedata', onSourceData as (e: never) => void);
       map.off('sourcedataabort', onAbort as (e: never) => void);
+      map.off('sourcedataloading', onDataLoading as (e: never) => void);
       map.off('moveend', prune as (e: never) => void);
       offOnline();
       for (const f of failures.values()) {
         if (f.timer !== undefined) clearTimer(f.timer);
         if (f.watchdog !== undefined) clearTimer(f.watchdog);
+        if (f.reentry !== undefined) clearTimer(f.reentry);
       }
       if (pauseTimer !== undefined) clearTimer(pauseTimer);
       if (cooldownTimer !== undefined) clearTimer(cooldownTimer);

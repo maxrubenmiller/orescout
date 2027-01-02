@@ -25,6 +25,8 @@ const lon = (x, z) => (x / 2 ** z) * 360 - 180;
 const lat = (y, z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
 const CENTRE = [lon(T.x + 0.5, T.z), lat(T.y + 0.5, T.z)];
 const FAR = [lon(T.x + 40.5, T.z), lat(T.y + 20.5, T.z)];
+// Just out of view (a 1400-px viewport spans ~2.7 z9 tiles): the tile stays in MapLibre's out-of-view cache.
+const NEAR = [lon(T.x + 4.5, T.z), lat(T.y + 0.5, T.z)];
 const KEY = (layer, z, x, y) => `${layer}/${z}/${x}/${y}`;
 const TARGET = KEY('legality_display', T.z, T.x, T.y);
 
@@ -69,7 +71,8 @@ async function openScenario(browser, behave) {
       requests.push({ key, layer: m[1], z: +m[2], t: Date.now() });
       const b = behave(key, n) || { status: 200 };
       if (b.delayMs) await new Promise((r) => setTimeout(r, b.delayMs));
-      if (b.status !== 200) return route.fulfill({ status: b.status, body: 'e2e', headers: { 'Cache-Control': 'no-store' } });
+      b.done?.();
+      if (b.status !== 200) return route.fulfill({ status: b.status, body: 'e2e', headers: { 'Cache-Control': 'no-store' } }).catch(() => {});
       return route.fulfill({ status: 200, body: b.body || Buffer.alloc(0),
         headers: { 'Content-Type': 'application/vnd.mapbox-vector-tile', 'Cache-Control': 'no-store' } });
     }
@@ -181,6 +184,54 @@ const scenarios = {
     check('6 no retry after the tile left the view', s.count(TARGET) === 1, `got ${s.count(TARGET)}`);
     const st = await s.state();
     check('6 no stale failure message', st === 'hidden' || st === 'loading', `state=${st}`);
+    await s.page.close();
+  },
+  // 10. Codex review of PR #14, finding 1: the automatic retry is in flight when the user pans away,
+  //     fails off-screen, the server recovers, the user pans back. The tile must come back (MapLibre
+  //     revives the errored tile from its cache without a request, so the app must re-request it),
+  //     never a silent blank with every tile reported loaded.
+  async 10(b) {
+    let healthy = false;
+    const s = await openScenario(b, (k, n) => {
+      if (k !== TARGET) return null;
+      if (n === 1) return { status: 500 };
+      if (n === 2) return { status: 500, delayMs: 2500 };   // the retry: slow, then fails off-screen
+      return healthy ? { status: 200, body: FIXTURE } : { status: 500 };
+    });
+    await s.jump(CENTRE);
+    const dispatched = await s.waitFor(async () => s.count(TARGET) >= 2, 6000);
+    check('10 automatic retry dispatched', dispatched, `GETs=${s.count(TARGET)}`);
+    await s.jump(NEAR);
+    await s.page.waitForTimeout(7000);                        // the retry fails while off-screen (and any
+                                                              // retry scheduled off-screen comes due)
+    check('10 no warning for an off-screen tile', ['hidden', 'loading'].includes(await s.state()), await s.state());
+    healthy = true;
+    await s.jump(CENTRE);
+    const restored = await s.waitFor(async () => (await s.shaded()) > 0 && (await s.state()) === 'hidden', 10000);
+    check('10 tile restored after returning (no silent gap)', restored, `state=${await s.state()} shaded=${await s.shaded()}`);
+    check('10 exactly one re-request on return', s.count(TARGET) === 3, `GETs=${s.count(TARGET)}`);
+    await s.page.close();
+  },
+  // 11. Codex review of PR #14, finding 2: retries slower than the old 35 s watchdog must never exceed
+  //     2 unresolved requests, and Retry must not duplicate a request that has not ended.
+  async 11(b) {
+    const three = [T.x, T.x + 1, T.x - 1].map((x) => KEY('legality_display', T.z, x, T.y));
+    let outstanding = 0, maxOutstanding = 0;
+    const s = await openScenario(b, (k, n) => {
+      if (!three.includes(k)) return null;
+      if (n === 1) return { status: 500 };
+      outstanding++; maxOutstanding = Math.max(maxOutstanding, outstanding);
+      return { status: 500, delayMs: 38000, done: () => { outstanding--; } };
+    });
+    await s.jump(CENTRE);
+    await s.waitFor(async () => three.filter((k) => s.count(k) >= 2).length >= 2, 8000);
+    await s.page.waitForTimeout(36000);                      // past the old 35 s watchdog
+    const retried = three.filter((k) => s.count(k) >= 2).length;
+    check('11 at most 2 unresolved retries after 35 s', maxOutstanding <= 2 && retried === 2, `max outstanding=${maxOutstanding}, retried=${retried}`);
+    const btn = s.page.locator('.tile-status button');
+    if (await btn.count() && await btn.isEnabled()) await btn.click();
+    await s.page.waitForTimeout(500);
+    check('11 Retry never duplicates an unresolved request', maxOutstanding <= 2, `max outstanding=${maxOutstanding}`);
     await s.page.close();
   },
   // 7. Only an optional layer fails: named optional message, never the land-status warning.

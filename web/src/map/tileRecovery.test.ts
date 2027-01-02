@@ -38,6 +38,7 @@ function setup(opts: { online?: boolean; enabled?: (s: string) => boolean } = {}
     fail: (src: string, x: number, status?: number, y = 195) => fire('error', { sourceId: src, tile: tile(9, x, y), error: status === undefined ? {} : { status } }),
     load: (src: string, x: number, y = 195) => fire('sourcedata', { sourceId: src, tile: tile(9, x, y, 'loaded') }),
     abort: (src: string, x: number) => fire('sourcedataabort', { sourceId: src, tile: tile(9, x, 195) }),
+    loading: (src: string, x: number) => fire('sourcedataloading', { sourceId: src, tile: tile(9, x, 195) }),
     moveend: () => fire('moveend', {}),
     advance: (ms: number) => {
       const end = t + ms;
@@ -131,7 +132,7 @@ describe('tile recovery', () => {
     expect(s.rec.summary().legalityFailed).toBeGreaterThan(0);
   });
 
-  it('drops a failure, and its queued retry, when the tile leaves the view', () => {
+  it('a failure whose tile leaves the view is hidden and its queued retry cancelled', () => {
     const s = setup();
     s.fail('legality', 85, 500);
     s.setView([{ z: 9, x: 200, y: 200 }]);
@@ -141,7 +142,7 @@ describe('tile recovery', () => {
     expect(s.rec.summary()).toMatchObject({ legalityFailed: 0, legalityRetrying: 0 });
   });
 
-  it('drops failures and queued retries of a layer that was switched off', () => {
+  it('a switched-off layer: its failures are hidden and queued retries cancelled', () => {
     let claimsOn = true;
     const s = setup({ enabled: (src) => src !== 'claims' || claimsOn });
     s.fail('claims', 85, 500);
@@ -188,6 +189,89 @@ describe('tile recovery', () => {
     s.fail('basemap', 86, 500);
     s.fail('states', 87, 500);
     expect(s.rec.summary()).toMatchObject({ legalityFailed: 0, optionalFailed: ['mrds'] });
+  });
+
+  // Codex review of PR #14, finding 1: a retry in flight when the user pans away completes with an
+  // error while the tile sits in MapLibre's out-of-view cache; on return MapLibre revives the errored
+  // tile from cache (no request, no 'dataloading'). The failure must be remembered and re-requested.
+  it('re-requests a tile whose retry failed while it was out of view, once it is back in view', () => {
+    const s = setup();
+    const home = [{ z: 9, x: 85, y: 195 }];
+    s.setView(home);
+    s.fail('legality', 85, 500);
+    s.advance(2000);                                   // retry dispatched (in flight)
+    expect(s.refreshed).toEqual(['legality/9/85/195']);
+    s.setView([{ z: 9, x: 300, y: 300 }]); s.moveend(); // user pans away mid-retry
+    s.fail('legality', 85, 500);                        // the retry fails off-screen
+    expect(s.rec.summary().legalityFailed).toBe(0);     // nothing shown for an off-screen tile
+    s.advance(5000);
+    expect(s.refreshed.length).toBe(1);                 // and nothing retried while away
+    s.setView(home); s.moveend();                       // back: MapLibre revives it from cache, silently
+    s.advance(1000);
+    expect(s.refreshed).toEqual(['legality/9/85/195', 'legality/9/85/195']);
+    s.load('legality', 85);
+    expect(s.rec.summary()).toMatchObject({ legalityFailed: 0, legalityRetrying: 0 });
+  });
+
+  it('does not duplicate a request MapLibre makes itself when a failed tile comes back into view', () => {
+    const s = setup();
+    const home = [{ z: 9, x: 85, y: 195 }];
+    s.setView(home);
+    s.fail('legality', 85, 403);                        // permanent: no automatic retry
+    s.setView([{ z: 9, x: 300, y: 300 }]); s.moveend();
+    s.setView(home); s.moveend();
+    s.loading('legality', 85);                          // MapLibre requests the fresh tile itself
+    s.advance(1000);
+    expect(s.refreshed).toEqual([]);
+    s.load('legality', 85);
+    expect(s.rec.summary().legalityFailed).toBe(0);
+  });
+
+  // Finding 2: the watchdog freed a slot while the request was still running (3 outstanding).
+  it('never has more than 2 unresolved retries, even past the old 35 s watchdog', () => {
+    const s = setup();
+    s.fail('legality', 85, 500); s.fail('legality', 86, 500); s.fail('legality', 87, 500);
+    s.advance(2000);
+    expect(s.refreshed.length).toBe(2);
+    s.advance(60_000);                                  // slow origin: no answer yet
+    expect(s.refreshed.length).toBe(2);
+    expect(s.rec.retryFailed()).toBe(false);            // nothing to retry: the rest are queued or running
+    expect(s.refreshed.length).toBe(2);
+    s.fail('legality', 85, 500);                        // late answer for the first retry
+    expect(s.refreshed).toEqual(['legality/9/85/195', 'legality/9/86/195', 'legality/9/87/195']);
+  });
+
+  it('a late answer after the last-resort release never frees a second slot', () => {
+    const s = setup();
+    for (const x of [85, 86, 87]) s.fail('legality', x, 500);
+    s.fail('legality', 85, 500, 196); s.advance(0);     // 4 failures (no breaker: <5)
+    s.advance(2000);
+    s.advance(115_000);                                 // last-resort release of both slots
+    const n = s.refreshed.length;
+    s.fail('legality', 85, 500); s.fail('legality', 86, 500);   // late answers for released requests
+    expect(s.refreshed.length - n).toBeLessThanOrEqual(0);
+  });
+
+  it('a layer switched back on re-requests its failed tile once', () => {
+    let on = true;
+    const s = setup({ enabled: (src) => src !== 'claims' || on });
+    s.fail('claims', 85, 403);
+    on = false; s.rec.prune();
+    on = true; s.rec.prune();
+    s.advance(1000);
+    expect(s.refreshed).toEqual(['claims/9/85/195']);
+  });
+
+  it('off-screen failure records expire after 30 minutes', () => {
+    const s = setup();
+    const home = [{ z: 9, x: 85, y: 195 }];
+    s.setView(home);
+    s.fail('legality', 85, 403);
+    s.setView([{ z: 9, x: 300, y: 300 }]); s.moveend();
+    s.advance(31 * 60_000); s.moveend();                 // expired while away
+    s.setView(home); s.moveend();
+    s.advance(1000);
+    expect(s.refreshed).toEqual([]);                     // forgotten: MapLibre's own request decides
   });
 
   it('dispose removes every handler and cancels timers', () => {
