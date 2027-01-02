@@ -9,11 +9,13 @@ import {
   ACCESS_LAYER_IDS, ALL_ACCESS_LAYER_IDS, PROSPECTIVITY_IMAGES, PROSPECTIVITY_LAYER_IDS,
 } from '../map/style';
 import { primaryRuleSet } from '../ruleSets';
+import { createTileRecovery, type RecoveryMap, type TileRecovery } from '../map/tileRecovery';
 
 export default function MapView() {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const loadedRef = useRef(false);
+  const recoveryRef = useRef<TileRecovery | null>(null);
   // Fail-loud on overlay tile failures (IMP-07): a failed legality/claims tile means restricted
   // land silently renders as blank/open-looking — surface it instead of swallowing it.
   const [tileError, setTileError] = useState(false);
@@ -41,9 +43,10 @@ export default function MapView() {
   // Create the map once.
   useEffect(() => {
     if (!containerRef.current) return;
+    const initialStyle = buildStyle(useUI.getState().basemap);
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: buildStyle(useUI.getState().basemap),
+      style: initialStyle,
       center: [-117, 39],
       zoom: 6,
     });
@@ -149,7 +152,23 @@ export default function MapView() {
         ?.setData(pc ? pointFC([{ lng: pc[0], lat: pc[1] }]) : emptyFC());
     });
 
-    return () => { map.remove(); mapRef.current = null; loadedRef.current = false; };
+    // Failed overlay tiles: retried individually (map/tileRecovery.ts). A source counts as enabled
+    // while any of its layers is visible, so retries stop when the user switches a layer off.
+    const layersBySource = new Map<string, string[]>();
+    for (const l of initialStyle.layers) {
+      if (!('source' in l) || typeof l.source !== 'string') continue;
+      layersBySource.set(l.source, [...(layersBySource.get(l.source) ?? []), l.id]);
+    }
+    const recovery = createTileRecovery(map as unknown as RecoveryMap, {
+      sourceEnabled: (src) => (layersBySource.get(src) ?? [])
+        .some((id) => !!map.getLayer(id) && map.getLayoutProperty(id, 'visibility') !== 'none'),
+    });
+    recoveryRef.current = recovery;
+
+    return () => {
+      recovery.dispose(); recoveryRef.current = null;
+      map.remove(); mapRef.current = null; loadedRef.current = false;
+    };
   }, [assess]);
 
   // Fly-to requests.
@@ -187,6 +206,8 @@ export default function MapView() {
       for (const id of ACCESS_LAYER_IDS.drive) v(id, layers.access && layers.accessDrive);
       for (const id of ACCESS_LAYER_IDS.offRoad) v(id, layers.access && layers.accessOffRoad);
       for (const id of ACCESS_LAYER_IDS.hikeIn) v(id, layers.access && layers.accessHikeIn);
+      // A switched-off layer's failed tiles and queued retries are dropped.
+      recoveryRef.current?.prune();
     };
     if (loadedRef.current) apply(); else map.once('load', apply);
   }, [layers, claimsAllowed]);
