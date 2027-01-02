@@ -10,10 +10,14 @@
 // gold, waterways and access, then drives the map with the KEYBOARD (exact, repeatable cameras):
 //   zoom 6 → 8, snapshot A · → 9 (the legality handover) · → 10 · → 11 · pan right 3 screens ·
 //   reverse before it settles · pan back to the start · zoom 11 → 8 · snapshot B (same camera as A)
-// At each settle point it records: time from the last key (navigation start, for the opening) to coverage drawn (no tile request in
-// flight for 700 ms AND no coverage indicator), tile failures and recoveries, bytes, and how many
-// tile responses came from the browser cache. "Unexplained gaps": snapshots A and B are the same
-// camera; after settling they must match (pixel difference), and no failure may remain.
+// Timing: from the LAST KEY PRESS (navigation start, for the opening) to coverage drawn = the later of
+// the last tile response and the coverage indicator going away (recorded by a MutationObserver in the
+// page, so polling does not add or hide time). The quiet window that decides "settled" is never
+// subtracted. Per step it also records tile failures, cancellations, bytes, browser-cache reuse and
+// edge HITs. "Unexplained gaps": snapshots A and B are the same camera; both must show legality shading
+// (red share of pixels above a floor: two identical blank screenshots fail) and match each other, and
+// no coverage warning may be left at any settle point. A failed tile counts as recovered only if a
+// later request for it succeeded. Targets are evaluated at the end: exit 1 if any is missed.
 import { writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
@@ -28,6 +32,7 @@ if (!local && !process.argv.includes('--warm-verified')) {
   console.error(`✗ ${URL} is public: run warm.sh first, then pass --warm-verified (see LOAD WARNING)`); process.exit(2);
 }
 
+const TARGETS = { openingMedianMs: 3000, handoverP90Ms: 1500, minRedShare: 0.01, maxPixelDiff: 0.01 };
 const PAN_PRESSES = 14;        // MapLibre's keyboard pan step is 100 px: 14 presses ≈ one 1366-px screen
 const isTile = (u) => u.includes('/tiles/') && u.endsWith('.pbf');
 const isLegality = (u) => /tiles\.legality_/.test(u);
@@ -37,6 +42,13 @@ async function visitor(browser, id) {
   await ctx.addInitScript(() => {
     localStorage.setItem('orescout_ack_accepted', 'true');
     localStorage.setItem('orescout_ack_version', '1.0');
+    // When the coverage indicator appears or goes away (wall-clock ms), without polling.
+    window.__statusLog = [];
+    let present = false;
+    new MutationObserver(() => {
+      const now = !!document.querySelector('.tile-status');
+      if (now !== present) { present = now; window.__statusLog.push([Date.now(), now]); }
+    }).observe(document, { childList: true, subtree: true });
   });
   const page = await ctx.newPage();
   // Playwright reports MapLibre's worker tile requests on the page (CDP on the page target does not).
@@ -66,17 +78,23 @@ async function visitor(browser, id) {
 
   const settle = async (label, t0, from) => {
     const deadline = Date.now() + 60000;
+    let timedOut = false;
     for (;;) {
       const quiet = anyInflight.size === 0 && Date.now() - lastActivity > 700;
       const indicator = await page.locator('.tile-status').count();
       if (quiet && indicator === 0) break;
-      if (Date.now() > deadline) break;
+      if (Date.now() > deadline) { timedOut = true; break; }
       await page.waitForTimeout(100);
     }
-    const drawnMs = Date.now() - t0 - 700;        // minus the quiet window
     const rows = log.slice(from);
-    const indicator = await page.locator('.tile-status').getAttribute('data-state').catch(() => null);
-    return { step: label, visitor: id, drawnMs: Math.max(0, drawnMs), timedOut: Date.now() > deadline,
+    const lastTile = rows.length ? Math.max(...rows.map((r) => r.t)) : t0;
+    const statusLog = await page.evaluate(() => window.__statusLog);
+    const cleared = statusLog.filter(([t, on]) => !on && t >= t0).map(([t]) => t);
+    const drawnAt = Math.max(lastTile, cleared.length ? Math.max(...cleared) : t0);
+    // Only read the indicator if it is there (a missing element would wait out the default timeout).
+    const indicator = (await page.locator('.tile-status').count())
+      ? await page.locator('.tile-status').getAttribute('data-state') : null;
+    return { step: label, visitor: id, drawnMs: drawnAt - t0, timedOut,
       requests: rows.length, failures: rows.filter((r) => r.status !== 200 && r.status !== 'cancelled').length,
       cancelled: rows.filter((r) => r.status === 'cancelled').length,
       fromBrowserCache: rows.filter((r) => r.cache === 'browser').length,
@@ -84,7 +102,13 @@ async function visitor(browser, id) {
       edgeHits: rows.filter((r) => /HIT/i.test(r.edge)).length,
       bytes: rows.reduce((a, r) => a + r.bytes, 0), indicatorLeft: indicator };
   };
-  const keys = async (key, n = 1, gap = 380) => { for (let i = 0; i < n; i++) { await page.keyboard.press(key); await page.waitForTimeout(gap); } };
+  // Returns the time of the LAST key press (the movement the user made ends there), not after the
+  // gap that lets MapLibre's animation finish.
+  const keys = async (key, n = 1, gap = 380) => {
+    let last = Date.now();
+    for (let i = 0; i < n; i++) { last = Date.now(); await page.keyboard.press(key); await page.waitForTimeout(gap); }
+    return last;
+  };
   const snap = () => page.locator('.maplibregl-canvas').screenshot();
 
   const steps = [];
@@ -93,8 +117,8 @@ async function visitor(browser, id) {
   // navigation start.
   const step = async (label, drive, fromStart = false) => {
     const from = log.length, t0 = Date.now();
-    await drive();
-    steps.push(await settle(label, fromStart ? t0 : Date.now(), from));
+    const lastKey = await drive();
+    steps.push(await settle(label, fromStart ? t0 : (lastKey ?? Date.now()), from));
   };
   await step('open (z6)', async () => {
     await page.goto(URL);
@@ -110,7 +134,7 @@ async function visitor(browser, id) {
   await step('zoom 8→9 (handover)', () => keys('Equal'));
   await step('zoom 9→10', () => keys('Equal'));
   await step('zoom 10→11', () => keys('Equal'));
-  await step('pan 3 screens, reverse mid-load', async () => { await keys('ArrowRight', PAN_PRESSES * 3); await keys('ArrowLeft', 7); });
+  await step('pan 3 screens, reverse mid-load', async () => { await keys('ArrowRight', PAN_PRESSES * 3); return keys('ArrowLeft', 7); });
   await step('pan back to start (revisit z11)', () => keys('ArrowLeft', PAN_PRESSES * 3 - 7));
   await step('zoom 11→8 (revisit)', () => keys('Minus', 3));
   const b = await snap();
@@ -121,13 +145,19 @@ async function visitor(browser, id) {
     const c = document.createElement('canvas'); c.width = ia.width; c.height = ia.height;
     const g = c.getContext('2d'); g.drawImage(ia, 0, 0); const da = g.getImageData(0, 0, c.width, c.height).data;
     g.clearRect(0, 0, c.width, c.height); g.drawImage(ib, 0, 0); const db = g.getImageData(0, 0, c.width, c.height).data;
+    // Red legality shading (fill #CC2200 at 45%) dominates red over green/blue on satellite and topo.
+    const red = (d) => { let k = 0; for (let i = 0; i < d.length; i += 4) if (d[i] - Math.max(d[i + 1], d[i + 2]) > 60) k++; return k / (d.length / 4); };
     let n = 0; for (let i = 0; i < da.length; i += 4) if (Math.abs(da[i] - db[i]) + Math.abs(da[i + 1] - db[i + 1]) + Math.abs(da[i + 2] - db[i + 2]) > 60) n++;
-    return n / (da.length / 4);
+    return { diff: n / (da.length / 4), redA: red(da), redB: red(db) };
   }, [a.toString('base64'), b.toString('base64')]);
+  // Recovered = a later request for the same tile succeeded after its MOST RECENT failure.
   const failedUrls = new Set(log.filter((r) => r.status !== 200 && r.status !== 'cancelled').map((r) => r.url));
-  const recovered = [...failedUrls].filter((u) => log.some((r) => r.url === u && r.status === 200)).length;
+  const recovered = [...failedUrls].filter((u) => {
+    const lastFail = Math.max(...log.filter((r) => r.url === u && r.status !== 200 && r.status !== 'cancelled').map((r) => r.t));
+    return log.some((r) => r.url === u && r.status === 200 && r.t > lastFail);
+  }).length;
   await ctx.close();
-  return { visitor: id, steps, sameCameraPixelDiff: diff, failedTiles: failedUrls.size, recoveredTiles: recovered };
+  return { visitor: id, steps, sameCameraPixelDiff: diff.diff, redShare: [diff.redA, diff.redB], failedTiles: failedUrls.size, recoveredTiles: recovered };
 }
 
 const browser = await chromium.launch({ args: ['--ignore-gpu-blocklist', '--use-gl=angle'] });
@@ -148,7 +178,8 @@ for (const s of all) {
 const handover = all.filter((s) => s.step.startsWith('zoom 8→9')).map((s) => s.drawnMs);
 const opening = all.filter((s) => s.step.startsWith('open')).map((s) => s.drawnMs);
 const revisit = all.filter((s) => s.step.includes('revisit')).reduce((a, s) => a + s.legalityNetwork, 0);
-const gaps = results.filter((r) => r.sameCameraPixelDiff > 0.01 || r.steps.some((s) => s.indicatorLeft)).length;
+const gaps = results.filter((r) => r.sameCameraPixelDiff > TARGETS.maxPixelDiff || Math.min(...r.redShare) < TARGETS.minRedShare
+  || r.steps.some((s) => s.indicatorLeft || s.timedOut)).length;
 const unrecovered = results.reduce((a, r) => a + (r.failedTiles - r.recoveredTiles), 0);
 const summary = {
   url: URL, visitors: VISITORS, runs: RUNS,
@@ -157,7 +188,19 @@ const summary = {
   unexplainedGaps: gaps, unrecoveredFailedTiles: unrecovered,
   revisitLegalityNetworkFetches: revisit,
   sameCameraPixelDiff: results.map((r) => +r.sameCameraPixelDiff.toFixed(4)),
+  redShare: results.map((r) => r.redShare.map((v) => +v.toFixed(4))),
 };
+const verdicts = [
+  ['opening median ≤ 3 s', summary.openingMedianMs <= TARGETS.openingMedianMs, `${summary.openingMedianMs} ms`],
+  ['zoom-9 handover p90 ≤ 1.5 s (provisional)', summary.handoverP90Ms <= TARGETS.handoverP90Ms, `${summary.handoverP90Ms} ms`],
+  ['0 unexplained gaps', gaps === 0, String(gaps)],
+  ['0 unrecovered failed tiles', unrecovered === 0, String(unrecovered)],
+  ['0 legality tiles refetched on revisits', revisit === 0, String(revisit)],
+];
+summary.verdicts = Object.fromEntries(verdicts.map(([name, ok, v]) => [name, { pass: ok, value: v }]));
 console.log('\nsummary', JSON.stringify(summary, null, 2));
+console.log('\ntargets');
+for (const [name, ok, v] of verdicts) console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}  (${v})`);
 writeFileSync(OUT, JSON.stringify({ summary, results }, null, 2));
 console.log(`report: ${OUT}`);
+process.exit(verdicts.every(([, ok]) => ok) ? 0 : 1);
